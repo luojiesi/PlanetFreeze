@@ -1,0 +1,86 @@
+# Planet Freeze（整星冻结）
+
+A performance mod for very large Dyson Sphere Program saves. A remote planet whose logistics stations take in and
+give out steady amounts is **measured, then not simulated at all**: its stations get the measured average flow every
+tick instead. When the planet stops being steady (a tower runs dry or full, a technology changes its speed, you
+build there, you land on it…) it wakes up, is simulated normally again and measured anew.
+
+> Based on **[SampleAndHoldSim](https://github.com/starfi5h/DSP_Mod/tree/master/SampleAndHoldSim) by starfi5h**
+> (MIT, Copyright (c) 2021 starfi5h — see `LICENSE`; its README is kept as `README-upstream.md`). Planet Freeze
+> started as a fork of SampleAndHoldSim 0.7.7 and keeps its frame skipping (`UpdatePeriod`), but has its own name,
+> plugin GUID (`com.github.jiesiluo.planetfreeze`), assembly (`PlanetFreeze.dll`) and config file. Do not install it
+> together with SampleAndHoldSim — both change the same game code; BepInEx refuses to load Planet Freeze next to it.
+
+**Status: experimental.** Developed and validated on one late-game save (seed 18684627: 63 factory planets, ~2.7
+million entities, ~800 000 sorters, ~6000 interstellar stations). It has not been tried on other people's saves yet.
+
+## What it gives
+
+On that save, at the game's speed cap of 60 steps a second:
+
+| | logic steps a second |
+|---|---|
+| without the mod | 35 |
+| with Planet Freeze (about 70 % of all entities on frozen planets) | 57 – 59 |
+
+Production stays within about 1–2 % of the unfrozen game galaxy-wide (white matrices, antimatter, critical photons,
+deuterium, hydrogen, ores; compared over 15–25 game minutes against a control run, and in "shadow" runs where the
+frozen model runs beside the real simulation on virtual stocks). Known differences: frozen consumers make their
+suppliers fly a few percent more vessel trips, and planets that burn coal as station fuel burn a little more.
+
+## How a planet freezes
+
+1. **Measuring.** Each remote planet is watched over windows of `FreezeWindowTicks` (1 game minute). Per item the
+   change of all its interstellar stations, the vessel traffic, production and consumption are recorded.
+2. **Stable?** When `FreezeStableWindows` (3) windows in a row agree within the tolerances, the planet freezes.
+   Planets with almost no flow freeze on a mass-balance test instead. Planets that never settle stay simulated.
+3. **Frozen.** The planet is left out of the game's factory update. Every tick each station slot gets the measured
+   average flow (per-item pools: a slot that runs dry or full hands its share to the planet's other slots), statistics
+   are registered as measured, research is credited, ray receivers (optional) keep requesting their measured power.
+4. **Waking.** A slot running out of room or stock beyond a slack, a change of route / slot / building on the planet,
+   a technology that changes the planet's speed, the player arriving, or simply `FreezeMaxTicks` (10 game minutes)
+   wakes the planet; it is simulated for real and measured again (a quick re-freeze after one matching window when the
+   rates did not change).
+5. **Saves.** The frozen state is written next to the config (`BepInEx/config/PlanetFreeze/state-<seed>-<tick>.pfz`)
+   whenever the game saves, and restored when that save is loaded, so a reload does not start measuring from zero.
+   Nothing is added to the save file itself: remove the mod and the next load simulates every planet normally.
+
+## Compatibility
+
+- **PlanetMiner** (stations mining veins themselves): frozen planets keep mining only with a PlanetMiner that knows
+  Planet Freeze (it mines frozen planets on their behalf and leaves those amounts out of the frozen statistics). That
+  support is offered to PlanetMiner as a pull request; until it is merged, use the build from
+  [luojiesi/PlanetMiner](https://github.com/luojiesi/PlanetMiner). With the stock PlanetMiner, set `FreezeMode = Off`
+  or expect frozen planets not to mine.
+- Mods that change factory simulation per planet (Weaver, Blackbox) are not compatible.
+- Runs in the same game as Nearest Station First, UXAssist, BulletTime and some 40 other mods. CheatEnabler,
+  Multifunction and GenesisBook get SampleAndHoldSim's own compatibility code (not tested separately here).
+
+## Settings (`BepInEx/config/com.github.jiesiluo.planetfreeze.cfg`)
+
+| key | default | |
+|---|---|---|
+| `Freeze / FreezeMode` | Auto | `Off` = plain SampleAndHoldSim behaviour, `Listed` = only `FreezePlanets`, `Auto` = every remote planet |
+| `General / UpdatePeriod` | 1 | SampleAndHoldSim's frame skipping; keep 1 with freezing |
+| `Freeze / FreezeWindowTicks` | 3600 | length of a measuring window |
+| `Freeze / FreezeStableWindows` | 3 | windows that must agree before freezing |
+| `Freeze / FreezeMaxTicks` | 36000 | a frozen planet is re-measured after this long |
+| `Freeze / FreezeRayReceivers` | false | let planets with ray receivers freeze |
+
+The other `Freeze*` entries are tolerances and debugging switches; their descriptions are in the config file.
+`docs/development-notes.md` records how the model was built and checked.
+
+## Building
+
+`build/PlanetFreeze/PlanetFreeze.csproj` (net472). It needs, outside this repository:
+
+- the game's `DSPGAME_Data/Managed` folder and a BepInEx 5 core folder (paths in `build/Directory.Build.props`);
+- a publicized `Assembly-CSharp.dll` (made with BepInEx.AssemblyPublicizer; path `PublicizedDir` in the csproj);
+- reference-only (NStrip) copies of CheatEnabler and UXAssist in `reference/` for the compatibility code (not in git).
+
+`tests/Offline` holds the offline tests (decision logic against the publicized assembly, every Harmony patch target
+against the real game assembly, alone and with the PlanetMiner fork).
+
+## Licence
+
+MIT — see `LICENSE` (starfi5h's notice for SampleAndHoldSim, plus the notice for the Planet Freeze changes).

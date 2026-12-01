@@ -1,0 +1,293 @@
+## Planet Freeze 1.0.0 (2026-11-30)
+- Own identity: plugin GUID `com.github.jiesiluo.planetfreeze`, name "Planet Freeze", assembly and namespace
+  `PlanetFreeze`, config file `com.github.jiesiluo.planetfreeze.cfg` (until now the fork used SampleAndHoldSim's).
+  Based on starfi5h's SampleAndHoldSim 0.7.7 (MIT); declared incompatible with it, since both patch the same code.
+- Defaults for a freeze mod: `FreezeMode = Auto`, `UpdatePeriod = 1`.
+- Freezing itself unchanged from fork 0.9.3; the state files (`BepInEx/config/PlanetFreeze/`) are read as before.
+  Moving from the fork: copy the settings of `starfi5h.plugin.SampleAndHoldSim.cfg` into the new config file.
+- PlanetMiner support needs a PlanetMiner that looks for the assembly `PlanetFreeze` as well as `SampleAndHoldSim`.
+
+## PlanetFreeze fork 0.9.3 (2026-11-29, release candidate 4)
+- Bug (seen in a real game on 0.9.2): a dark planet frozen at zero flow had its fuel slot changed; the tower pushed the arriving rods onto the empty belts, a one-way transient (−3191 … −1796 a window, nothing consumed). The low-flow rule froze it anyway at −2423 a minute, and the frozen replay then removed 2423 rods a minute from the tower into nothing (a second, powered planet got −893 a minute the same way; the quick low-flow refreeze had the same hole).
+- Fix: a steady-state (mass balance) test of the windows: per item, taken from the towers + produced − consumed (vein-collector ore counted as arriving; warpers, Dyson statistics ids and PlanetMiner's mined items left out) must stay within `FreezeBalanceAbsPerMin` (120 a minute of window, per window) + `FreezeBalanceRelTol` (0.25) x max(|tower flow|, produced, consumed). The low-flow rule and the quick low-flow refreeze freeze only steady windows; otherwise the planet keeps measuring ("low flow (…/min) but not steady: item … left towers …, consumed …, produced …"). A low-flow freeze in a state file whose windows are not steady is not restored.
+- Freezes by the normal stability rule are unchanged (same rates, carries, state file version); the balance is only recorded (`BalanceWorst` / `BalanceOk` in `GetDiagnostics`, "balance …" in the report). New option `FreezeBalanceGate` (default false) makes an unsteady normal freeze fail like an unstable one, for a later lab run.
+
+## PlanetFreeze fork 0.9.2 (2026-11-28, release candidate 3)
+- Model H is the default: each pooled slot first gets its own measured share (as E), the pool only carries the shortfall (a dry / full tower's share goes to the others, the pool bank last). G's draw-by-stock put an order on every demand slot. Lab: shadow accuracy equal to G, big planets frozen 81 % vs 83 %; in a real run fewer extra ships than G (铜矿 in transit +24 % vs live instead of +54 %). Option renamed FreezeDebugModel3 (an old G is not carried over); G and E still selectable.
+- Blocked pools (0.9.0) also for model H: the Bank-wake pool key was only set for G, so a stuck H pool woke again and again.
+- Pool ledger counters (applied, transport into members, ticks) for the lab ledger (freeze-audit).
+- State restore: research speed is compared only for factories with research hash and speed-limited labs (0.9.1 rejected 15 of 22 after a research-speed level-up).
+
+## PlanetFreeze fork 0.9.1 (2026-11-28, freeze-next, from the lab checks)
+- Layout changes (entity removed / built, prebuild added / removed, station slot set) wake a frozen planet at the next tick start (postfixes), not at the 60-tick signature check.
+- Restored planets simulate one real tick before the frozen replay (power satisfaction of station charging is not in the save; it was 0 after a load and ships stopped).
+- State file version 9: blocked-pool counts saved; whole-file checksum (a damaged file is ignored, not partly restored).
+- Slow measuring off by default (FreezeUnstableN2 = 1): it overstated a planet whose inputs swing.
+
+## PlanetFreeze fork 0.9.0 (2026-11-28, freeze-next, release candidate 2)
+- Default model G (per-item pools over the towers belts can feed / take from); option renamed FreezeDebugModel2 (an old E is not carried over), E still selectable for comparison.
+- A pool whose Bank wake is followed by a quick refreeze with unchanged rates more than twice in a row is blocked: no more Bank wakes, its output dropped at the cap, statistics follow what moved; any other wake gives it a new chance. Bank wakes of pools now arm the quick refreeze.
+- FreezeRead summary names the model and the blocked pools.
+
+## PlanetFreeze fork 0.8.5 (2026-11-28, freeze-next)
+- Shadow: the virtual slots get everything that is not belt flow (the whole tick's real change minus the belt deltas), so a supplier's own vessels loaded at dispatch (task 701) are included; the share outside the 1700-1800 window is reported.
+
+## PlanetFreeze fork 0.8.4 (2026-11-28, freeze-next)
+- Model G: pool Bank wake when the pool bank stays above half its cap for FreezeRegimeTicks (the at-cap-in-a-row rule never fired while flow was dropped).
+- Shadow diagnostics per pool (zero-room ticks, dropped at cap, virtual / real level, transport, over max / below 0, bank, residual) and per item outside the pools. State file version 8 (unchanged).
+
+## PlanetFreeze fork 0.8.3 (2026-11-28, freeze-next)
+- Model G: pool membership by belt ports (a slot of a station with an input belt port is in the item's output pool, a slot an output port takes from is in its input pool; a measured flow also counts); a slot can be in both pools.
+- Shadow: per pool measured / real / model flow a minute next to the worst items.
+- Receivers: the response and generation are sampled where the receivers read them (start of task 1301), for measuring, frozen checks and the shadow. State file version 8.
+
+## PlanetFreeze fork 0.8.2 (2026-11-28, freeze-next)
+- Model G (candidate): E with per-item pooling (one output pool and one input pool per item, handed out by room / stock, pool banks, pool Bank and Regime wakes, per-slot bounds).
+- Shadow: default variants E,G (F rejected by shadow run 2, code kept); big-planet lines name the worst station flows with split error; receiver lines (Dyson would-be wakes, response range, reference); a would-be Dyson wake now takes the new sphere conditions as its reference. State file version 7.
+
+## PlanetFreeze fork 0.8.1 (2026-11-28, freeze-next)
+- Model F (debug / shadow, candidate default): E plus a slow activity factor a (FreezeAdaptStep / Ticks / Max / WakeLow); Bank wake only when a stays below FreezeAdaptWakeLow.
+- Shadow report: per big planet would-be wakes and would-be frozen share, time-weighted share of big planets, absolute numbers a minute (hash, 6006, 1122, 1208, 1121, 1120). Default variants A-F.
+- Dyson log prints the game's own per-planet request (idle planets: what is replayed after the log, and the star total including it).
+- Slow measuring of receiver planets: idle ticks take the last captured request (they read the response-scaled one before). State file version 6.
+
+## PlanetFreeze fork 0.8.0 (2026-11-28, freeze-next, release candidate)
+- Model E (no throttle) is the default; A-D only for the shadow tool (option renamed FreezeDebugModel). Catch-up stays off.
+- Bank wake: a slot whose bank stays at its cap for FreezeRegimeTicks (output undeliverable / input missing) wakes the planet, detail names item, station and slot; until then that item's statistics register only what moved.
+- Mined ore counted once: PlanetMiner's registrations are left out of the measured average (TakeMined) and registered live while frozen (StatDivisor 1); needs the PlanetMiner fork with TakeMined (older: as before).
+- State file version 5. README rewritten.
+
+## PlanetFreeze fork 0.7.8.4 (2026-11-28, freeze-next)
+- Receiver request captured before the response scaling (task 1301); FreezeModel A-E (default B), FreezeCatchUp; shadow validation mode; throttle causes named; Dyson log.
+
+## PlanetFreeze fork 0.7.8.3 (2026-11-28, freeze-next)
+- Cheaper per tick: mining only on pass ticks, no station snapshots for Normal N = 1 factories, active-slot FrozenEnd, cached statistics factors; FreezeSlowPath debug switch.
+
+## PlanetFreeze fork 0.7.8.2 (2026-11-28, freeze-next)
+- Receiver request from the receivers; techSpeed wake only speed-limited; availability-based throttle and per-item statistics; catch-up for planets measured while pinned; state file v3; no state read for the menu demo.
+
+## PlanetFreeze fork 0.7.8.1 (2026-11-27, freeze-next)
+- Banked (unbiased) throttle; quick refreeze by the low-flow rule; slow re-measure of low-flow planets; active reasons.
+
+## PlanetFreeze fork 0.7.8.0 (2026-11-27, built into PerfLab\variants\freeze-next)
+- Frozen state kept across save / load (state file per galaxy seed and tick); ray-receiver planets can freeze (FreezeRayReceivers, averaged Dyson request, Dyson wake).
+
+## PlanetFreeze fork 0.7.7.7 (2026-11-27)
+- Research in matrix points (no wake on a tech switch for matrix-limited labs); staggered MaxTicks; quick refreeze counters; big-planet frozen share.
+
+## PlanetFreeze fork 0.7.7.6 (2026-11-27)
+- Throttle wakes off by default; quick refreeze after Tech / MaxTicks / Config wakes; Bounds only for slots the freeze moved out; UnstableN 5, UnstableAfter 4.
+
+## PlanetFreeze fork 0.7.7.5 (2026-11-27)
+- Throttle shares weighted by flow over all items; research counts as an unblockable output; richer throttle wake details.
+
+## PlanetFreeze fork 0.7.7.4 (2026-11-27)
+- Back-pressure throttle (blocked outputs / starved inputs) instead of the Bounds wake; Throttle wake; slow measuring 1 tick in N for factories that keep failing.
+
+## PlanetFreeze fork 0.7.7.3 (2026-11-27)
+- Mining wake only for vanilla miners; slack 3600; regime persistence; adaptive window; low-flow rule; sorter counts.
+
+## PlanetFreeze fork 0.7.7.2 (2026-11-27)
+- Defaults W 3600 / RelTol 0.15, PlanetRelTol 0.01; tech wake by history signature; min/max slot classes; wake details, worst items, entity share.
+
+## PlanetFreeze fork 0.7.7.1 (2026-11-27, prototype, not published)
+- Whole-planet freezing (FreezeMode Off / Listed / Auto, default Off = upstream). See README.md.
+
+## Changelog
+
+#### v0.7.7
+- Fix errors in game main menu.  
+
+#### v0.7.6 (DSP-0.10.34.28396)
+Thanks FyisFe for the following fixes:  
+- Fix lab tower produce / consume rates drop on focus local planet.  
+- Fix ray recivers don't receive lens on focus local planet.
+
+#### v0.7.5 (DSP-0.10.34.28326)
+- Fix UI in new game version.  
+
+#### v0.7.4
+- Fix solar sails disappear.  
+- Fix ILS import and export stats.  
+- Fix attack drone doesn't attack enemies.  
+- Known issue: Patrolling Dark Fog ground units animation is discontinuous.  
+
+#### v0.7.3
+- Fix space warper count change abnormal in stations.  
+
+#### v0.7.2
+- Fix error when building new stations.  
+- Add GenesisBook compat v3.1.4 for dyson sail ejectors.  
+
+#### v0.7.1
+- Fix a bug that sails cannot be absorbed.  
+
+#### v0.7.0 (DSP-0.10.33.27026)
+- Adapt to game new multithreading system version.  
+
+<details>
+<summary>Previous Changelog</summary>
+
+#### v0.6.21
+\- Fix Advance Miner sometimes buffer overflow when cargo is exceed the limit.  
+\- The miner will have buffer item set to normal range (0-50) when the game loads.  
+
+#### v0.6.20
+\- Update CheatEnabler compat to v2.3.31  
+
+#### v0.6.19
+\- Fix that Advance Miners sometimes have negative number in temp storage.  
+
+#### v0.6.18
+\- Fix Weaver warning detection.  
+
+#### v0.6.17
+\- Add config `EnableKillStatsFuzze` to switch kill count algorithm.  
+\- Add Weaver incompatible warning.  
+
+#### v0.6.16
+\- Scale Dark Fog drop lifetime on remote planets in order to fix Dark Fog farm production lower issue.  
+
+#### v0.6.15
+\- Fix ejectors don't auto retarget orbit on remote plaents.  
+
+#### v0.6.14
+\- Update PlanetMiner compat to v3.1.1  
+
+#### v0.6.13
+\- Adapt item transition across levels in stacked Labs changes for DSP-0.10.31.24646  
+
+#### v0.6.12
+\- Update CheatEnabler compat to v2.3.36  
+
+#### v0.6.11
+\- Scale kill stats for remote slowed planets.  
+
+#### v0.6.10
+\- Fix UI change for DSP-0.10.30.23430  
+
+#### v0.6.9
+\- Update for DSP-0.10.30.23292  
+\- Remove Multfuntion_mod compat as the compat patch is outdated.  
+
+#### v0.6.8
+\- Fix IndexOutOfRangeException in `PowerExchangerComponent.CalculateActualEnergyPerTick`.  
+
+#### v0.6.7
+\- Add config `Combat` - `EnableRelayLanding` to enable/disable Dark Fog relay from landing.  
+\- Add Auxilaryfunction compat for its stop factory feature.  
+
+#### v0.6.6
+\- Fix IndexOutOfRangeException in FactoryManager.SetMineral.   
+
+#### v0.6.5
+\- Add config `UI`:`WarnIncompat` to stop mod incompatibility warning showing up in the future.  
+
+#### v0.6.4
+\- Missiles and plasma cannons now have damage sclae up on remote planets.  
+\- Relay will not land on planets with shield on remote star systems.  
+
+#### v0.6.3
+\- Discard the change to hives ticks. Now all space hives will not be affected and run in normal speed.  
+\- Remote systems now have Lancers damage scale down to the ratio.  
+
+#### v0.6.2
+\- Bugfixes for index out of range error in UpdateHives and MainManager.TryGet.  
+
+#### v0.6.1
+\- Focus local now will focus on local star system, including every hives and planets in the system.  
+\- Player space fleet now always run in normal speed.  
+\- Fix time value error in enemy tick logic take make enemy behave abnormally.  
+
+#### v0.6.0 (DSP-0.10.28.21014)
+\- Adapt to game Dark Fog version. (The battle part still needs testing)  
+\- `UpdatePeriod` default value is not set to 5.  
+\- Remove TCFV and Multfuntion compat support.  
+
+#### v0.5.7  
+\- Remove vein logic.  
+\- Update CheatEnabler compat to v2.3.1  
+\- Update Multfuntion mod compat to v2.8.6  
+
+#### v0.5.6  
+\- Add CheatEnabler 2.2.0 compat.  
+\- Fix PlanetMiner 3.0.7 compat.  
+
+#### v0.5.5
+\- Fix stats incorrect for Multfuntion mod planet miners.  
+
+#### v0.5.4
+\- Fix len consumption rate abnormal on idle factories.  
+\- Fix IsNextIdle value of focus factories.  
+\- Add PlanetMiner 3.0.7 compat.  
+
+#### v0.5.3
+\- Fix TCFV compat: fix that sheild doesn't regenerate on some planets.  
+
+#### v0.5.2
+\- Add Blackbox compat  
+\- Hide station UI when flow rate = 0.  
+
+#### v0.5.1
+\- Fix error when player land on an unexplored planet.  
+\- Reduce memory allocation to fix stuttering.  
+
+#### v0.5.0 (DSP-0.9.27.15466)
+\- Rework: Change logic from MaxFactoryCount to UpdatePeriod, add related config.    
+\- Remove vein comsumption rate UI.  
+\- Enable station storage to have negative values to prevent generating extra item.  
+\- Fix compat with Auxilaryfunction. Add guard to prevent all vein disappear.  
+\- Add compat with Multfuntion mod, TheyComeFromVoid.  
+
+#### v0.4.2
+\- Fix error when NebulaAPI is not enabled.  
+
+#### v0.4.1
+\- Fix vein UI errors cause by vein manipulation.  
+\- Improve compatible with Nebula.  
+
+#### v0.4.0
+\- Fix ship delivery from other stations sometimes gets multiplied.  
+\- Change UI settings to let users customize monitor time.  
+
+#### v0.3.3
+\- Fix compatibility for game version 0.9.26.13026  
+\- Fix Advance Miner mining amount.  
+
+#### v0.3.2
+\- Fix compatibility for game version 0.9.26.12900
+
+#### v0.3.1
+\- Fix warper consume stat.  
+\- Fix vein amount decrease in InfiniteResource.  
+\- Copied rockets now find new target when the node is full.  
+
+#### v0.3.0
+\- Add a config option to switch display unit (/s or /min)
+\- Fix game crash when unlocking tech background.  
+
+#### v0.2.1
+\- Fix a bug that sometimes switching game with veinUI enable will get errors.  
+
+#### v0.2.0  
+\- Add EnableVeinConsumptionUI option.  
+\- Fix error when removing stations.  
+
+#### v0.1.1  
+\- Fix veinGroup value changes.  
+
+#### v0.1.0  
+\- Initial release.  
+
+</details>
+
+
+
+
+
+
+
+
+
+
+

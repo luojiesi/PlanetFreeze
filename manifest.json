@@ -1,0 +1,7 @@
+{
+    "name": "PlanetFreeze",
+    "description": "整星冻结: steady remote planets are measured, then not simulated; their stations get the averaged flow until something changes. Based on starfi5h's SampleAndHoldSim. Experimental.",
+    "version_number": "1.0.0",
+    "website_url": "https://github.com/luojiesi/PlanetFreeze",
+    "dependencies": ["xiaoye97-BepInEx-5.4.17"]
+}

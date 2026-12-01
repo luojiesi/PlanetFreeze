@@ -1,0 +1,265 @@
+using BepInEx;
+using BepInEx.Configuration;
+using HarmonyLib;
+using System;
+using System.Reflection;
+using System.Linq;
+
+[assembly: AssemblyTitle(PlanetFreeze.Plugin.NAME)]
+[assembly: AssemblyVersion(PlanetFreeze.Plugin.VERSION)]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("PlanetFreeze.OfflineTests")]
+
+namespace PlanetFreeze
+{
+    [BepInPlugin(GUID, NAME, VERSION)]
+    [BepInIncompatibility("starfi5h.plugin.SampleAndHoldSim")]   // the original patches the same code
+    [BepInDependency(Compatibility.CommonAPI.GUID, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(Compatibility.Multfunction_mod_Patch.GUID, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(Compatibility.PlanetMiner.GUID, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(Compatibility.CheatEnabler_Patch.GUID, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(Compatibility.GenesisBook_Patch.GUID, BepInDependency.DependencyFlags.SoftDependency)]
+    public class Plugin : BaseUnityPlugin
+    {
+        public const string GUID = "com.github.jiesiluo.planetfreeze";
+        // Planet Freeze (整星冻结): based on starfi5h's SampleAndHoldSim 0.7.7 (MIT); own GUID, assembly name and config file.
+    // Whole-planet freezing added; the upstream frame-skipping (UpdatePeriod) is still there.
+        public const string NAME = "Planet Freeze";
+        public const string VERSION = "1.0.0";
+        public static Plugin instance;
+        Harmony harmony;
+
+        public ConfigEntry<int> UpdatePeriod;
+        public ConfigEntry<bool> FocusLocalFactory;
+        public ConfigEntry<int> SliderMaxUpdatePeriod;
+        public ConfigEntry<int> UIStationStoragePeriod;
+        public ConfigEntry<bool> UnitPerMinute;
+        public ConfigEntry<bool> WarnIncompat;
+        public ConfigEntry<bool> EnableRelayLanding;
+        //public ConfigEntry<bool> EnableKillStatsFuzze;
+
+        public void LoadConfig()
+        {
+            UpdatePeriod = Config.Bind("General", "UpdatePeriod", 1, "Compute actual factory simulation every x ticks.\n更新周期: 每x逻辑帧运行一次实际计算");
+            FocusLocalFactory = Config.Bind("General", "FocusLocalFactory", true, "Let local planet factory always active.使本地工厂保持每帧运行\n");
+            SliderMaxUpdatePeriod = Config.Bind("UI", "SliderMaxUpdatePeriod", 20, "Max value of upate period slider\n更新周期滑动条的最大值");
+            UIStationStoragePeriod = Config.Bind("UI", "UIStationStoragePeriod", 600, "Display item count change rate in station storages in x ticks. 0 = no display\n显示过去x帧内物流塔货物的流入或流出速率, 0 = 不显示");
+            UnitPerMinute = Config.Bind("UI", "UnitPerMinute", false, "If true, show rate in unit per minute. otherwise show rate in unit per second. \ntrue: 显示单位设为每分钟速率 false: 显示每秒速率");
+            WarnIncompat = Config.Bind("UI", "WarnIncompat", true, "Show warning for incompatible mods\n显示不兼容mod的警告");
+            EnableRelayLanding = Config.Bind("Combat", "EnableRelayLanding", true, "Allow Dark Fog relay to land on planet.\n允许黑雾中继器登陆星球");
+            //EnableKillStatsFuzze = Config.Bind("Combat", "EnableKillStatsFuzze", false, "Allow kill count not precise to improve performance\n允许击杀统计不精确以提高性能");
+
+            if (UpdatePeriod.Value < 1) UpdatePeriod.Value = 1;
+            MainManager.UpdatePeriod = UpdatePeriod.Value;
+            MainManager.FocusLocalFactory = FocusLocalFactory.Value;
+            UIcontrol.SliderMax = SliderMaxUpdatePeriod.Value;
+            UIstation.Period = (int)Math.Ceiling(UIStationStoragePeriod.Value / (float)UIstation.STEP);
+            UIstation.UnitPerMinute = UnitPerMinute.Value;
+
+            Log.Debug(string.Format("UpdatePeriod:{0} StationUI:{1}",
+                MainManager.UpdatePeriod,
+                UIstation.Period * UIstation.STEP
+                ));
+            if (!EnableRelayLanding.Value) Log.Info("Disable Dark Fog relay landing");
+
+            // PlanetFreeze fork
+            FreezeModeEntry = Config.Bind("Freeze", "FreezeMode", FreezeMode.Auto, "Off = upstream SampleAndHoldSim behaviour. Listed = only the planets in FreezePlanets. Auto = every remote factory without EM-rail ejector, vertical launching silo or ray receiver (gas giants never).");
+            FreezePlanets = Config.Bind("Freeze", "FreezePlanets", "", "Comma list of planet ids that may be frozen (FreezeMode = Listed).");
+            FreezeWindowTicks = Config.Bind("Freeze", "FreezeWindowTicks", 3600, "Ticks per measuring window.");
+            FreezeStableWindows = Config.Bind("Freeze", "FreezeStableWindows", 3, "Number of consecutive windows that must agree before a factory freezes (also the averaging length).");
+            FreezeAbsTol = Config.Bind("Freeze", "FreezeAbsTol", 30, "Absolute tolerance (items per window, per item summed over all stations; also hash).");
+            FreezeRelTol = Config.Bind("Freeze", "FreezeRelTol", 0.15f, "Relative tolerance (fraction of max(|a|, |b|) of the two window sums compared).");
+            FreezePlanetRelTol = Config.Bind("Freeze", "FreezePlanetRelTol", 0.01f, "Planet-relative tolerance for items: fraction of the largest |item window sum| of the planet.");
+            FreezeSlackTicks = Config.Bind("Freeze", "FreezeSlackTicks", 3600, "Bounds slack of a frozen slot = |rate per tick| x this (at least 64): count below -slack or above max + slack wakes the factory.");
+            FreezeMaxTicks = Config.Bind("Freeze", "FreezeMaxTicks", 36000, "A frozen factory is re-measured after this many ticks.");
+            FreezeRegimeTicks = Config.Bind("Freeze", "FreezeRegimeTicks", 1800, "A low slot above half its max (or a high slot below half) must stay so this many consecutive ticks to wake the factory.");
+            FreezeGrowAfter = Config.Bind("Freeze", "FreezeGrowAfter", 4, "After this many failed comparisons in a row the factory's window length doubles (windows restart).");
+            FreezeMaxWindowMult = Config.Bind("Freeze", "FreezeMaxWindowMult", 4, "Window length at most this x FreezeWindowTicks; back to x1 after a wake.");
+            FreezeThrottleWake = Config.Bind("Freeze", "FreezeThrottleWake", 2f, "Frozen: blocked share b or starved share s above this for FreezeRegimeTicks consecutive ticks wakes the factory (shares are <= 1: 2 = never).");
+            FreezeThrottleAvgWake = Config.Bind("Freeze", "FreezeThrottleAvgWake", 2f, "Frozen: average activity loss 1 - (1-b)(1-s) since the freeze above this (after one full window) wakes the factory (2 = never).");
+            FreezeQuickRefreeze = Config.Bind("Freeze", "FreezeQuickRefreeze", true, "After a Tech / MaxTicks / Config wake: refreeze after ONE window if it agrees with the frozen rates (hash exempt for Tech).");
+            FreezeRayReceivers = Config.Bind("Freeze", "FreezeRayReceivers", false, "Factories with ray receivers may freeze (their averaged Dyson energy request is replayed; wake on sphere response / generation change or receiver tech).");
+            FreezeDysonTol = Config.Bind("Freeze", "FreezeDysonTol", 0.05f, "Frozen receivers: relative change of the sphere's response ratio (or, below 1, its generation) that wakes the factory.");
+            FreezeCriticalMinShare = Config.Bind("Freeze", "FreezeCriticalMinShare", 0f, "Frozen: an input item below this share of the planet's input flow does not limit the planet when it runs short (0 = every input counts).");
+            FreezeModelEntry = Config.Bind("Freeze", "FreezeDebugModel3", "H", "Debug: model of frozen factories. H (default since 0.9.2: per-item pools, each slot first moves its own measured share, the pool covers a dry / full slot). G (0.9.0 default: per-item pools over the towers a belt can feed / take from, split by stock / room). E (0.8.0 default: per slot, no throttle; banks, clamps, Bank wake), for comparison. F = E plus a slow activity factor driven by persistent bank overflow (FreezeAdapt*; rejected by shadow run 2). G = E with per-item pooling: one averaged flow per item for its output slots and one for its input slots, handed out by free room / stock (candidate). A..D are the throttle models kept for the shadow tool only (shadow validation showed each of them worse than E). Renamed from FreezeModel in 0.8.0 so an old B setting is not carried over.");
+            FreezeAdaptStep = Config.Bind("Freeze", "FreezeAdaptStep", 0.02f, "Model F: change of the activity factor a per step.");
+            FreezeAdaptTicks = Config.Bind("Freeze", "FreezeAdaptTicks", 600, "Model F: an output / input bank at its cap (down) or every output bank empty with room in an output pinned while measured (up) for this many consecutive ticks = one step.");
+            FreezeAdaptMax = Config.Bind("Freeze", "FreezeAdaptMax", 1.5f, "Model F: ceiling of a (also at most 1 / (1 - measured full share of the outputs), so a planet never measured as blocked stays <= 1).");
+            FreezeAdaptWakeLow = Config.Bind("Freeze", "FreezeAdaptWakeLow", 0.5f, "Model F: a below this for FreezeRegimeTicks wakes the factory (Bank).");
+            FreezeCatchUp = Config.Bind("Freeze", "FreezeCatchUp", false, "Frozen: let outputs / inputs that were full / empty while measured catch up (beta / sigma).");
+            FreezeDSigma = Config.Bind("Freeze", "FreezeDSigma", 0.02f, "Model D: an input that was empty more often than this while measured never limits.");
+            FreezeShadowEntry = Config.Bind("Freeze", "FreezeShadow", false, "Shadow validation: factories that would freeze stay simulated; the model variants run on virtual stocks and are compared with reality (FreezeRead action=shadow).");
+            FreezeShadowVariants = Config.Bind("Freeze", "FreezeShadowVariants", "E,G", "Model variants run in shadow mode (A..G; F rejected by shadow run 2, G = per-item pooling).");
+            FreezeDysonLogEntry = Config.Bind("Freeze", "FreezeDysonLog", false, "Log every sphere with ray receivers every 600 ticks (request, generation, response, the planets' requests).");
+            FreezeManager.InitShadow(FreezeShadowEntry.Value, FreezeShadowVariants.Value);
+            FreezeManager.DysonLog = FreezeDysonLogEntry.Value;
+            FreezeDysonLogEntry.SettingChanged += (s, e) => FreezeManager.DysonLog = FreezeDysonLogEntry.Value;
+            FreezeSlowPathEntry = Config.Bind("Freeze", "FreezeSlowPath", false, "Debug: run the fork's unoptimised per-tick code (identical results, slower).");
+            FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
+            FreezeSlowPathEntry.SettingChanged += (s, e) => FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
+            FreezeStateFileEntry = Config.Bind("Freeze", "FreezeStateFile", "", "Debug: write / read the state file at exactly this path (empty = BepInEx\\config\\PlanetFreeze\\state-<seed>-<tick>.pfz).");
+            FreezeStateIgnoreTick = Config.Bind("Freeze", "FreezeStateIgnoreTick", false, "Debug only: restore a state file written at another tick than the loaded save's.");
+            FreezeState.StateFile = FreezeStateFileEntry.Value;
+            FreezeState.IgnoreTick = FreezeStateIgnoreTick.Value;
+            FreezeUnstableAfter = Config.Bind("Freeze", "FreezeUnstableAfter", 4, "Failed comparisons in a row (across window growth) before a Measuring factory is simulated only 1 tick in N.");
+            FreezeUnstableN = Config.Bind("Freeze", "FreezeUnstableN2", 1, "N of slow measuring (a planet that keeps failing simulated 1 tick in N, upstream replay in between) when UpdatePeriod = 1. Default 1 = off since 0.9.1: slow measuring overstated a planet whose inputs swing (lab 2026-11-28: 毕宿六 - 5号星 antimatter 8.4 against 6.8 live). An even value is made odd. With UpdatePeriod > 1 that is used.");
+            FreezeLowFlowPerMin = Config.Bind("Freeze", "FreezeLowFlowPerMin", 30000f, "If every item's |station flow| (average of the K windows) is below this many a minute, the factory freezes after K windows even if they disagree.");
+            FreezeBalanceRelTol = Config.Bind("Freeze", "FreezeBalanceRelTol", 0.25f, "Steady-state test of the measured windows (per item: taken from the towers + produced - consumed = what piled up inside the factory or vanished): relative tolerance, fraction of max(|tower flow|, produced, consumed) of the item over the windows. The low-flow rule freezes only steady windows.");
+            FreezeBalanceAbsPerMin = Config.Bind("Freeze", "FreezeBalanceAbsPerMin", 120f, "Steady-state test: absolute tolerance, items a minute of window length, per window.");
+            FreezeBalanceGate = Config.Bind("Freeze", "FreezeBalanceGate", false, "Steady-state test also for freezes by the normal stability rule (unsteady windows count as unstable). Off: only kept as a diagnostic (FreezeRead balance).");
+            ApplyFreezeConfig();
+        }
+
+        public ConfigEntry<FreezeMode> FreezeModeEntry;
+        public ConfigEntry<string> FreezePlanets;
+        public ConfigEntry<int> FreezeWindowTicks, FreezeStableWindows, FreezeAbsTol, FreezeSlackTicks, FreezeMaxTicks, FreezeRegimeTicks, FreezeGrowAfter, FreezeMaxWindowMult;
+        public ConfigEntry<float> FreezeLowFlowPerMin, FreezeThrottleWake, FreezeThrottleAvgWake;
+        public ConfigEntry<int> FreezeUnstableAfter, FreezeUnstableN;
+        public ConfigEntry<bool> FreezeQuickRefreeze, FreezeRayReceivers, FreezeStateIgnoreTick;
+        public ConfigEntry<float> FreezeDysonTol, FreezeCriticalMinShare;
+        public ConfigEntry<string> FreezeStateFileEntry;
+        public ConfigEntry<bool> FreezeSlowPathEntry, FreezeCatchUp, FreezeShadowEntry, FreezeDysonLogEntry;
+        public ConfigEntry<string> FreezeModelEntry, FreezeShadowVariants;
+        public ConfigEntry<float> FreezeDSigma, FreezeAdaptStep, FreezeAdaptMax, FreezeAdaptWakeLow;
+        public ConfigEntry<int> FreezeAdaptTicks;
+        public ConfigEntry<float> FreezeRelTol, FreezePlanetRelTol;
+        public ConfigEntry<float> FreezeBalanceRelTol, FreezeBalanceAbsPerMin;
+        public ConfigEntry<bool> FreezeBalanceGate;
+
+        void ApplyFreezeConfig()
+        {
+            var o = new FreezeOptions
+            {
+                WindowTicks = FreezeWindowTicks.Value,
+                StableWindows = FreezeStableWindows.Value,
+                AbsTol = FreezeAbsTol.Value,
+                RelTol = FreezeRelTol.Value,
+                PlanetRelTol = FreezePlanetRelTol.Value,
+                SlackTicks = FreezeSlackTicks.Value,
+                MaxTicks = FreezeMaxTicks.Value,
+                RegimeTicks = FreezeRegimeTicks.Value,
+                GrowAfter = FreezeGrowAfter.Value,
+                MaxWindowMult = FreezeMaxWindowMult.Value,
+                LowFlowPerMin = FreezeLowFlowPerMin.Value,
+                ThrottleWake = FreezeThrottleWake.Value,
+                ThrottleAvgWake = FreezeThrottleAvgWake.Value,
+                UnstableAfter = FreezeUnstableAfter.Value,
+                UnstableN = FreezeUnstableN.Value,
+                QuickRefreeze = FreezeQuickRefreeze.Value,
+                RayReceivers = FreezeRayReceivers.Value,
+                DysonTol = FreezeDysonTol.Value,
+                CriticalMinShare = FreezeCriticalMinShare.Value,
+                Model = Enum.TryParse((FreezeModelEntry?.Value ?? "H").Trim().ToUpperInvariant(), out FreezeModel fm) ? fm : FreezeModel.H,
+                CatchUp = FreezeCatchUp?.Value ?? false,
+                DSigma = FreezeDSigma?.Value ?? 0.02f,
+                AdaptStep = FreezeAdaptStep?.Value ?? 0.02f,
+                AdaptTicks = FreezeAdaptTicks?.Value ?? 600,
+                AdaptMax = FreezeAdaptMax?.Value ?? 1.5f,
+                AdaptWakeLow = FreezeAdaptWakeLow?.Value ?? 0.5f,
+                BalanceRelTol = FreezeBalanceRelTol?.Value ?? 0.25f,
+                BalanceAbsPerMin = FreezeBalanceAbsPerMin?.Value ?? 120f,
+                BalanceGate = FreezeBalanceGate?.Value ?? false,
+            };
+            FreezeManager.Configure(FreezeModeEntry.Value, FreezePlanets.Value, o);
+            Log.Info("PlanetFreeze: " + FreezeManager.OptionsText());
+        }
+
+        /// <summary>Runtime setters write the live values back to the config file.</summary>
+        public void SaveFreezeConfig()
+        {
+            var o = FreezeManager.Options;
+            FreezeModeEntry.Value = FreezeManager.Mode;
+            FreezePlanets.Value = FreezeManager.PlanetsText;
+            FreezeWindowTicks.Value = o.WindowTicks;
+            FreezeStableWindows.Value = o.StableWindows;
+            FreezeAbsTol.Value = (int)o.AbsTol;
+            FreezeRelTol.Value = (float)o.RelTol;
+            FreezePlanetRelTol.Value = (float)o.PlanetRelTol;
+            FreezeSlackTicks.Value = o.SlackTicks;
+            FreezeMaxTicks.Value = o.MaxTicks;
+            FreezeRegimeTicks.Value = o.RegimeTicks;
+            FreezeGrowAfter.Value = o.GrowAfter;
+            FreezeMaxWindowMult.Value = o.MaxWindowMult;
+            FreezeLowFlowPerMin.Value = (float)o.LowFlowPerMin;
+            FreezeThrottleWake.Value = (float)o.ThrottleWake;
+            FreezeThrottleAvgWake.Value = (float)o.ThrottleAvgWake;
+            FreezeUnstableAfter.Value = o.UnstableAfter;
+            FreezeUnstableN.Value = o.UnstableN;
+            FreezeQuickRefreeze.Value = o.QuickRefreeze;
+            FreezeRayReceivers.Value = o.RayReceivers;
+            FreezeDysonTol.Value = (float)o.DysonTol;
+            FreezeCriticalMinShare.Value = (float)o.CriticalMinShare;
+            if (FreezeModelEntry != null) FreezeModelEntry.Value = o.Model.ToString();
+            if (FreezeCatchUp != null) FreezeCatchUp.Value = o.CatchUp;
+            if (FreezeDSigma != null) FreezeDSigma.Value = (float)o.DSigma;
+            if (FreezeAdaptStep != null) FreezeAdaptStep.Value = (float)o.AdaptStep;
+            if (FreezeAdaptTicks != null) FreezeAdaptTicks.Value = o.AdaptTicks;
+            if (FreezeAdaptMax != null) FreezeAdaptMax.Value = (float)o.AdaptMax;
+            if (FreezeAdaptWakeLow != null) FreezeAdaptWakeLow.Value = (float)o.AdaptWakeLow;
+            if (FreezeBalanceRelTol != null) FreezeBalanceRelTol.Value = (float)o.BalanceRelTol;
+            if (FreezeBalanceAbsPerMin != null) FreezeBalanceAbsPerMin.Value = (float)o.BalanceAbsPerMin;
+            if (FreezeBalanceGate != null) FreezeBalanceGate.Value = o.BalanceGate;
+            if (FreezeShadowEntry != null) FreezeShadowEntry.Value = FreezeManager.Shadow;
+            if (FreezeShadowVariants != null) FreezeShadowVariants.Value = string.Join(",", FreezeManager.ShadowVariantList.Select(ch => ch.ToString()).ToArray());
+            FreezeStateFileEntry.Value = FreezeState.StateFile;
+            FreezeStateIgnoreTick.Value = FreezeState.IgnoreTick;
+        }
+
+        public void SaveConfig(int updatePeriod, bool focusLocalFactory)
+        {
+            UpdatePeriod.Value = updatePeriod;
+            FocusLocalFactory.Value = focusLocalFactory;
+        }
+
+        public void Awake()
+        {
+            instance = this;
+            harmony = new Harmony(GUID);
+            Log.Init(Logger);
+            LoadConfig();
+
+            GameLogic_Patch.GameMain_Begin();
+            harmony.PatchAll(typeof(GameLogic_Patch));
+            harmony.PatchAll(typeof(ThreadManager_Patch));
+            harmony.PatchAll(typeof(GameTick_Patch));
+            harmony.PatchAll(typeof(ManagerLogic));
+            harmony.PatchAll(typeof(UIcontrol));
+            harmony.PatchAll(typeof(Station_Patch));
+            harmony.PatchAll(typeof(Dyson_Patch));
+            if (Compatibility.ShouldPatchEjector())
+            {
+                harmony.PatchAll(typeof(Ejector_Patch));
+            }
+            else
+            {
+                Log.Debug("Skip Ejector_Patch due to Genesis Book mod exist!");
+            }
+            harmony.PatchAll(typeof(Combat_Patch));
+            harmony.PatchAll(typeof(Fix_Patch));
+
+            if (UIstation.Period > 0)
+                harmony.PatchAll(typeof(UIstation));
+
+            harmony.PatchAll(typeof(KillStatLogic2));
+            harmony.PatchAll(typeof(FreezeManager)); // PlanetFreeze fork: tech-unlock counter
+            harmony.PatchAll(typeof(FreezeState));   // PlanetFreeze fork: state file after every save
+            harmony.PatchAll(typeof(FreezeLayoutPatch));   // PlanetFreeze fork: layout changes wake at once
+        }
+
+        public void Start()
+        {
+            // At the timing of Start, all plugins should be loaded in Chainloader.PluginInfos
+            Compatibility.Init(harmony);
+        }
+
+#if DEBUG
+        public void OnDestroy()
+        {
+            Compatibility.OnDestory();
+            harmony.UnpatchSelf();
+            UIcontrol.OnDestory();
+            UIstation.OnDestory();
+        }
+#endif
+
+    }
+}

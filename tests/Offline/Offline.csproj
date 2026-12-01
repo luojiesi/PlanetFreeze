@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Offline tests of the PlanetFreeze fork (no game running). Build the fork first, then:
+      dotnet build PlanetFreeze\tests\Offline\Offline.csproj -c Release
+      PlanetFreeze\tests\Offline\bin\Release\PlanetFreeze.OfflineTests.exe all
+    "all" runs the logic part in a child process against the publicized Assembly-CSharp (the fork's internals are
+    compiled against it; the desktop CLR, unlike the game's Mono, checks member access) and the Harmony part in child
+    processes against the REAL game Assembly-CSharp (fork, fork + PlanetMiner fork, upstream 0.7.7 for comparison).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>PlanetFreeze.OfflineTests</AssemblyName>
+    <RootNamespace>PlanetFreeze.OfflineTests</RootNamespace>
+    <TargetFramework>net472</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Root>$(MSBuildThisFileDirectory)..\..\..</Root>
+    <!-- the fork DLL compiled against (run time: env PLANETFREEZE_DLL, default the planetfreeze build) -->
+    <PlanetFreezeDll Condition="'$(PlanetFreezeDll)' == ''">$(Root)\PerfLab\variants\planetfreeze\PlanetFreeze.dll</PlanetFreezeDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp" HintPath="$(Root)\PerfLab\variants\sampleandhold\build\publicized\Assembly-CSharp-publicized.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(ManagedDir)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="BepInEx" HintPath="$(BepInExDir)\core\BepInEx.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(BepInExDir)\core\0Harmony.dll" Private="false" />
+    <Reference Include="PlanetFreeze" HintPath="$(PlanetFreezeDll)" Private="false" />
+  </ItemGroup>
+</Project>

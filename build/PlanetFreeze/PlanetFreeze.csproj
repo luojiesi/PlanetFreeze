@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Builds Planet Freeze (based on starfi5h's SampleAndHoldSim 0.7.7, MIT) from ..\..\src.
+    Same references as PerfLab\variants\sampleandhold\build\SampleAndHoldSim (game Managed assemblies, BepInEx / Harmony
+    from the r2modman profile core folder, read only, and the publicized Assembly-CSharp made there).
+      dotnet build PlanetFreeze\build\PlanetFreeze\PlanetFreeze.csproj -c Release
+    The DLL is copied to PerfLab\variants\planetfreeze\ after the build.
+  -->
+  <PropertyGroup>
+    <AssemblyName>PlanetFreeze</AssemblyName>
+    <RootNamespace>PlanetFreeze</RootNamespace>
+    <TargetFramework>net472</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <SahSrc>$(MSBuildThisFileDirectory)..\..</SahSrc>
+    <PublicizedDir>$(MSBuildThisFileDirectory)..\..\..\PerfLab\variants\sampleandhold\build\publicized</PublicizedDir>
+    <FreezeOut>$(MSBuildThisFileDirectory)..\..\..\PerfLab\variants\planetfreeze</FreezeOut>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(SahSrc)\src\**\*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp" HintPath="$(PublicizedDir)\Assembly-CSharp-publicized.dll" Private="false" />
+    <Reference Include="CheatEnabler" HintPath="$(SahSrc)\reference\CheatEnabler-nstrip.dll" Private="false" />
+    <Reference Include="UXAssist" HintPath="$(SahSrc)\reference\UXAssist-nstrip.dll" Private="false" />
+    <Reference Include="UnityEngine" HintPath="$(ManagedDir)\UnityEngine.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(ManagedDir)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.InputLegacyModule" HintPath="$(ManagedDir)\UnityEngine.InputLegacyModule.dll" Private="false" />
+    <Reference Include="UnityEngine.TextRenderingModule" HintPath="$(ManagedDir)\UnityEngine.TextRenderingModule.dll" Private="false" />
+    <Reference Include="UnityEngine.UI" HintPath="$(ManagedDir)\UnityEngine.UI.dll" Private="false" />
+    <Reference Include="BepInEx" HintPath="$(BepInExDir)\core\BepInEx.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(BepInExDir)\core\0Harmony.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="CopyToVariant" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <MakeDir Directories="$(FreezeOut)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(FreezeOut)" />
+  </Target>
+</Project>
