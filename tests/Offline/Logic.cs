@@ -73,6 +73,7 @@ public static class Logic
         ShadowMode();
         BankWake();
         MinedOre();
+        MineSchedule();
         ShadowBankWake();
         AdaptModel();
         ShadowAdapt();
@@ -1045,6 +1046,77 @@ public static class Logic
                 $"frozen: A registered as mined, live: {p1 - p0} in 2000 ticks (mined {2000 * 52 / 20}); after mining stops {p2 - p1} in 1000 ticks (the measured average would have kept 2600)");
         }
         finally { FreezeManager.ResetMinerLookup(); Proc.MinedLog.Clear(); }
+    }
+
+    // 1.1.0: frozen factories call PlanetMiner once every FreezeMineEveryTicks ticks (rounded down to a multiple of its pass
+    // interval), staggered by factory index; the first call after a freeze is made at once; FreezeSlowPath calls every tick
+    static void MineSchedule()
+    {
+        Check(FreezeManager.MineEveryTicks == 10 && FreezeManager.DefaultMineEveryTicks == 10, $"FreezeMineEveryTicks default 10 ({FreezeManager.MineEveryTicks})");
+        Check(FreezeManager.MinePeriod(1, 10) == 10 && FreezeManager.MinePeriod(2, 10) == 10 && FreezeManager.MinePeriod(3, 10) == 9 && FreezeManager.MinePeriod(16, 10) == 16
+              && FreezeManager.MinePeriod(120, 10) == 120 && FreezeManager.MinePeriod(1, 1) == 1 && FreezeManager.MinePeriod(4, 1) == 4 && FreezeManager.MinePeriod(0, 10) == 10,
+            "MinePeriod: FreezeMineEveryTicks rounded down to a multiple of the pass interval, at least one interval");
+        FreezeManager.MineEveryTicks = 0; bool lo = FreezeManager.MineEveryTicks == 1;
+        FreezeManager.MineEveryTicks = 1000; bool hi = FreezeManager.MineEveryTicks == FreezeManager.MaxMineEveryTicks;
+        FreezeManager.MineEveryTicks = FreezeManager.DefaultMineEveryTicks;
+        Check(lo && hi, "FreezeMineEveryTicks clamped to 1 .. 60");
+
+        const int n = 40;
+        var entry = typeof(FreezeManager).GetField("minerEntry", All);
+        var calls = new Dictionary<int, List<long>>();
+        var perTick = new Dictionary<long, int>();
+        try
+        {
+            foreach (var (scale, every, slow) in new[] { (104.6f, 10, false), (30f, 10, false), (7.5f, 10, false), (104.6f, 1, false), (104.6f, 10, true) })
+            {
+                SetupGame(n);
+                MainManager.Factories.Clear();
+                for (int i = 0; i < n; i++)
+                {
+                    var f = MakeFactory(i, 3001 + i);
+                    var m = new FactoryManager(i, f) { Mode = i == 7 ? FactoryMode.Measuring : FactoryMode.Frozen };
+                    m.MinerCatchUp = i == 5;   // just frozen: called at once
+                    MainManager.Factories.Add(m);
+                }
+                calls.Clear(); perTick.Clear();
+                FreezeManager.minerResolved = true;
+                entry.SetValue(null, (Action<FactorySystem>)(fs =>
+                {
+                    int idx = fs.factory.index;
+                    if (!calls.TryGetValue(idx, out var l)) calls[idx] = l = new List<long>();
+                    l.Add(GameMain.gameTick);
+                    perTick.TryGetValue(GameMain.gameTick, out int c); perTick[GameMain.gameTick] = c + 1;
+                }));
+                GameMain.data.history.miningSpeedScale = scale;
+                FreezeManager.MineEveryTicks = every;
+                FreezeManager.SlowPath = slow;
+                const int ticks = 3600;
+                for (long t = T0; t < T0 + ticks; t++) { GameMain.gameTick = t; FreezeManager.MineFrozenFactories(); }
+                int interval = Math.Max(1, (int)(120f / scale));
+                int period = slow ? 1 : FreezeManager.MinePeriod(interval, every);
+                bool onSchedule = true, measuringSkipped = !calls.ContainsKey(7), catchUp = calls.TryGetValue(5, out var c5) && c5[0] == T0;
+                for (int i = 0; i < n; i++)
+                {
+                    if (i == 7) continue;
+                    if (!calls.TryGetValue(i, out var l)) { onSchedule = false; continue; }
+                    foreach (long t in l) if (!(i == 5 && t == T0) && (t + i) % period != 0) onSchedule = false;
+                    int expected = ticks / period;
+                    if (Math.Abs(l.Count - (i == 5 ? 1 : 0) - expected) > 1) onSchedule = false;
+                    if (!slow && (period % interval != 0)) onSchedule = false;
+                }
+                int peak = perTick.Count == 0 ? 0 : perTick.Values.Max();
+                int peakOk = (int)Math.Ceiling((n - 1) / (double)period) + 1;
+                Check(onSchedule && measuringSkipped && catchUp && peak <= peakOk,
+                    $"mining speed {scale} (interval {interval}), FreezeMineEveryTicks {every}{(slow ? ", FreezeSlowPath" : "")}: each frozen factory called every {period} ticks on (tick + index) % {period} == 0 (= pass ticks), a just frozen one at once, measuring ones never; at most {peak} calls in one tick ({n - 1} frozen)");
+            }
+        }
+        finally
+        {
+            FreezeManager.SlowPath = false;
+            FreezeManager.MineEveryTicks = FreezeManager.DefaultMineEveryTicks;
+            FreezeManager.ResetMinerLookup();
+            MainManager.Factories.Clear();
+        }
     }
 
     // 0.8.1, model F: E plus a slow activity factor a driven by persistent bank overflow; Bank wake only when a < 0.5

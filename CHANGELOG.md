@@ -1,3 +1,11 @@
+## Planet Freeze 1.1.0 (unreleased)
+- Frozen planets mine in batches: PlanetMiner is called for a frozen planet once every `FreezeMineEveryTicks` ticks
+  (new, default 10; rounded down to a multiple of PlanetMiner's pass interval, planets take turns by factory index)
+  instead of on every pass tick. With mining speed research above 60x the interval is 1 tick, so 40 frozen planets
+  meant 40 walks over every station every tick (3.4 ms of main-thread time measured in a real game). A PlanetMiner
+  build with batched passes (option `BatchFrozenPasses`) mines all passes due since the last call in one walk: same
+  ore, energy, fuel and vein depletion, about 1/10 of the CPU. An older PlanetMiner build mines the passes one by one
+  (same ore, no saving). `FreezeMineEveryTicks = 1` = the 1.0.2 behaviour; `FreezeSlowPath` calls every tick, unbatched.
 ## Planet Freeze 1.0.2 (2026-12-02)
 - Planets still ramping up are no longer frozen half way up. Seen in a real game: a new white-matrix planet was frozen
   while its research climbed 221 → 231 → 243 M a window (+4.7 % a window — inside the 15 % window tolerance), then

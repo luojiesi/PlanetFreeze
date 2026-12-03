@@ -388,7 +388,7 @@ namespace PlanetFreeze
             $"ThrottleWake={Options.ThrottleWake.ToString(CultureInfo.InvariantCulture)} ThrottleAvgWake={Options.ThrottleAvgWake.ToString(CultureInfo.InvariantCulture)} UnstableAfter={Options.UnstableAfter} UnstableN={Options.UnstableN} QuickRefreeze={Options.QuickRefreeze} RayReceivers={Options.RayReceivers} DysonTol={Options.DysonTol.ToString(CultureInfo.InvariantCulture)} CriticalMinShare={Options.CriticalMinShare.ToString(CultureInfo.InvariantCulture)} " +
             $"FreezeModel={Options.Model} CatchUp={Options.CatchUp} DSigma={Options.DSigma.ToString(CultureInfo.InvariantCulture)} " +
             $"AdaptStep={Options.AdaptStep.ToString(CultureInfo.InvariantCulture)} AdaptTicks={Options.AdaptTicks} AdaptMax={Options.AdaptMax.ToString(CultureInfo.InvariantCulture)} AdaptWakeLow={Options.AdaptWakeLow.ToString(CultureInfo.InvariantCulture)} " +
-            $"BalanceRelTol={Options.BalanceRelTol.ToString(CultureInfo.InvariantCulture)} BalanceAbsPerMin={Options.BalanceAbsPerMin.ToString(CultureInfo.InvariantCulture)} BalanceGate={Options.BalanceGate} Shadow={Shadow}";
+            $"BalanceRelTol={Options.BalanceRelTol.ToString(CultureInfo.InvariantCulture)} BalanceAbsPerMin={Options.BalanceAbsPerMin.ToString(CultureInfo.InvariantCulture)} BalanceGate={Options.BalanceGate} MineEveryTicks={MineEveryTicks} Shadow={Shadow}";
 
         static void SyncConfig()
         {
@@ -725,10 +725,37 @@ namespace PlanetFreeze
         }
 
         /// <summary>
+        /// Config FreezeMineEveryTicks: frozen factories call PlanetMiner once every this many ticks (rounded down to a
+        /// multiple of PlanetMiner's pass interval, at least one interval), staggered by factory index; PlanetMiner mines the
+        /// passes due since the last call in one walk over the stations (its option BatchFrozenPasses). 1 = every pass
+        /// (1.0.2 behaviour). At most <see cref="MaxMineEveryTicks"/> (PlanetMiner catches up at most 64 passes).
+        /// </summary>
+        public static int MineEveryTicks
+        {
+            get => mineEveryTicks;
+            set => mineEveryTicks = value < 1 ? 1 : value > MaxMineEveryTicks ? MaxMineEveryTicks : value;
+        }
+        static volatile int mineEveryTicks = DefaultMineEveryTicks;
+        public const int DefaultMineEveryTicks = 10, MaxMineEveryTicks = 60;
+
+        /// <summary>
+        /// Ticks between two mining calls of a frozen factory: <see cref="MineEveryTicks"/> rounded down to a multiple of
+        /// <paramref name="interval"/> (PlanetMiner's pass interval), at least one interval. Every call then falls on a pass
+        /// tick and carries the same number of passes.
+        /// </summary>
+        public static int MinePeriod(int interval, int everyTicks)
+        {
+            if (interval < 1) interval = 1;
+            if (everyTicks <= interval) return interval;
+            return interval * (everyTicks / interval);
+        }
+
+        /// <summary>
         /// PlanetMiner's mining is a postfix on FactorySystem.GameTickLabResearchMode, which a frozen factory never runs.
-        /// Our PlanetMiner fork exposes PlanetMiner.MinerPatch.MineFrozenFactory(FactorySystem): called here for every frozen
-        /// factory each tick (main thread, start of task 1700 = where the game would run that postfix); the fork counts its
-        /// own due passes by gameTick and registers no statistics for a frozen factory (StatDivisor 0).
+        /// Our PlanetMiner fork exposes PlanetMiner.MinerPatch.MineFrozenFactory(FactorySystem): called here for frozen
+        /// factories (main thread, start of task 1700 = where the game would run that postfix), each once every
+        /// <see cref="MinePeriod"/> ticks; the fork counts its own due passes by gameTick (all passes since its last call)
+        /// and registers what it mines live (StatDivisor 1, left out of the measured average).
         /// Absent or an unmodified PlanetMiner build: nothing happens (mining stops on frozen planets; see README).
         /// </summary>
         internal static void MineFrozenFactories()
@@ -737,17 +764,20 @@ namespace PlanetFreeze
             if (minerEntry == null) return;
             var list = MainManager.Factories;
             // PlanetMiner's pass p falls on the tick where tick + factory index = p x interval, interval = (int)(120 / miningSpeedScale)
-            // (MinerPatch.Miner, SampleAndHoldCompat.DuePasses); on other ticks a call does nothing but bookkeeping. The first
-            // call after a freeze / load is made anyway (it catches up passes that fell before).
+            // (MinerPatch.Miner, SampleAndHoldCompat.DuePasses); a call mines every pass due since the previous one. A
+            // period that is a multiple of the interval keeps the calls on pass ticks; (tick + index) staggers the factories.
+            // The first call after a freeze / load is made anyway (it catches up passes that fell before). FreezeSlowPath:
+            // a call every tick (one pass per call, no batching: the exact per-pass reference).
             float scale = GameMain.history?.miningSpeedScale ?? 0f;
             int interval = scale > 0f ? (int)(120f / scale) : 1;
             if (interval <= 0) interval = 1;
+            int period = MinePeriod(interval, MineEveryTicks);
             long tick = GameMain.gameTick;
             for (int i = 0; i < list.Count; i++)
             {
                 var m = list[i];
                 if (m.Mode != FactoryMode.Frozen || m.IsActive || m.factory?.factorySystem == null) continue;   // IsActive: power warm-up tick, the live postfix mines
-                if (!SlowPath && !m.MinerCatchUp && (tick + m.factory.index) % interval != 0) continue;
+                if (!SlowPath && !m.MinerCatchUp && (tick + m.factory.index) % period != 0) continue;
                 m.MinerCatchUp = false;
                 try { minerEntry(m.factory.factorySystem); }
                 catch (Exception e)

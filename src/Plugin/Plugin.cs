@@ -24,7 +24,7 @@ namespace PlanetFreeze
         // Planet Freeze (整星冻结): based on starfi5h's SampleAndHoldSim 0.7.7 (MIT); own GUID, assembly name and config file.
     // Whole-planet freezing added; the upstream frame-skipping (UpdatePeriod) is still there.
         public const string NAME = "Planet Freeze";
-        public const string VERSION = "1.0.2";
+        public const string VERSION = "1.1.0";
         public static Plugin instance;
         Harmony harmony;
 
@@ -94,7 +94,12 @@ namespace PlanetFreeze
             FreezeManager.InitShadow(FreezeShadowEntry.Value, FreezeShadowVariants.Value);
             FreezeManager.DysonLog = FreezeDysonLogEntry.Value;
             FreezeDysonLogEntry.SettingChanged += (s, e) => FreezeManager.DysonLog = FreezeDysonLogEntry.Value;
-            FreezeSlowPathEntry = Config.Bind("Freeze", "FreezeSlowPath", false, "Debug: run the fork's unoptimised per-tick code (identical results, slower).");
+            FreezeMineEveryTicksEntry = Config.Bind("Freeze", "FreezeMineEveryTicks", FreezeManager.DefaultMineEveryTicks,
+                "Frozen planets ask PlanetMiner for their mining once every this many ticks (rounded down to a multiple of its pass interval), planets taking turns; PlanetMiner mines all passes due since the last call in one go (same ore a minute, a fraction of the CPU; ore arrives in steps). 1 = every pass (1.0.2). At most "
+                + FreezeManager.MaxMineEveryTicks + ". 冻结星的整星采矿每隔这么多帧做一次，一次补齐中间所有轮次。");
+            FreezeManager.MineEveryTicks = FreezeMineEveryTicksEntry.Value;
+            FreezeMineEveryTicksEntry.SettingChanged += (s, e) => FreezeManager.MineEveryTicks = FreezeMineEveryTicksEntry.Value;
+            FreezeSlowPathEntry = Config.Bind("Freeze", "FreezeSlowPath", false, "Debug: run the fork's unoptimised per-tick code (identical results, slower; frozen planets' mining is then called every tick, one pass at a time, not batched).");
             FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
             FreezeSlowPathEntry.SettingChanged += (s, e) => FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
             FreezeStateFileEntry = Config.Bind("Freeze", "FreezeStateFile", "", "Debug: write / read the state file at exactly this path (empty = BepInEx\\config\\PlanetFreeze\\state-<seed>-<tick>.pfz).");
@@ -119,6 +124,7 @@ namespace PlanetFreeze
         public ConfigEntry<float> FreezeDysonTol, FreezeCriticalMinShare;
         public ConfigEntry<string> FreezeStateFileEntry;
         public ConfigEntry<bool> FreezeSlowPathEntry, FreezeCatchUp, FreezeShadowEntry, FreezeDysonLogEntry;
+        public ConfigEntry<int> FreezeMineEveryTicksEntry;
         public ConfigEntry<string> FreezeModelEntry, FreezeShadowVariants;
         public ConfigEntry<float> FreezeDSigma, FreezeAdaptStep, FreezeAdaptMax, FreezeAdaptWakeLow;
         public ConfigEntry<int> FreezeAdaptTicks;

@@ -36,7 +36,7 @@ public static class Program
         ForkDll = Environment.GetEnvironmentVariable("PLANETFREEZE_DLL") ?? Path.Combine(Root, @"PerfLab\variants\planetfreeze\PlanetFreeze.dll");
         UpstreamDll = Path.Combine(Root, @"PerfLab\variants\sampleandhold\SampleAndHoldSim\SampleAndHoldSim.dll");
         RefDir = Path.Combine(Root, @"PlanetFreeze\reference");
-        PmDll = Path.Combine(Root, @"PerfLab\variants\freeze\PlanetMiner\PlanetMiner.dll");
+        PmDll = Environment.GetEnvironmentVariable("PLANETMINER_DLL") ?? Path.Combine(Root, @"PerfLab\variants\freeze\PlanetMiner\PlanetMiner.dll");
 
         string mode = args.Length > 0 ? args[0] : "all";
         if (mode == "all") return Parent.Run();
