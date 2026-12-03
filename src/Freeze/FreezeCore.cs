@@ -50,6 +50,8 @@ namespace PlanetFreeze
         public double BalanceRelTol = 0.25;     // x max(|tower flow|, produced, consumed) of the item over the windows
         public double BalanceAbsPerMin = 120;   // items a minute of window length, per window
         public bool BalanceGate = false;        // also an unbalanced freeze by the normal stability rule fails (the low-flow rule always needs balance)
+        // 1.0.2: a factory whose output is still rising (cold start, a jam just cleared) is not frozen half way up
+        public double TrendTol = 0.03;          // research hash / top-3 production rising through every window by more than this share: keep measuring (0 = off)
 
         public FreezeOptions Clone() => (FreezeOptions)MemberwiseClone();
 
@@ -61,6 +63,7 @@ namespace PlanetFreeze
             if (AbsTol < 0) AbsTol = 0;
             if (RelTol < 0) RelTol = 0;
             if (PlanetRelTol < 0) PlanetRelTol = 0;
+            if (TrendTol < 0) TrendTol = 0;
             if (SlackTicks < 0) SlackTicks = 0;
             if (RegimeTicks < 1) RegimeTicks = 1;
             if (AdaptStep < 0) AdaptStep = 0; if (AdaptStep > 1) AdaptStep = 1;
@@ -316,6 +319,9 @@ namespace PlanetFreeze
             long h = 0; foreach (var r in QuickRef) h += r.Power[4];
             avg.Power[4] = QuickHashExempt ? Current.Power[4] : (long)Math.Round((double)h / QuickRef.Count);
             if (!WindowsStable(new[] { avg, Current }, Opt.AbsTol, Opt.RelTol, Opt.PlanetRelTol, out why, LastWorst)) return false;
+            // 1.0.2: output rose since the freeze (a jam cleared, the cold start went on): measure from scratch instead
+            var trendRef = new List<WindowRecord>(QuickRef) { Current };
+            if (StillRising(new[] { QuickAverage(QuickRef), Current }, Opt.TrendTol, Opt.AbsTol, StatItems, out string twhy, hashExempt: QuickHashExempt)) { why = twhy; return false; }
             // receivers: the sphere's response must still be what the stored windows saw
             double oc = 0; int on = 0;
             foreach (var r in QuickRef) { oc += r.DysonCoefSum; on += r.DysonSamples; }
@@ -378,6 +384,8 @@ namespace PlanetFreeze
                 return false;
             }
             bool ok = WindowsStable(Recent, Opt.AbsTol, Opt.RelTol, Opt.PlanetRelTol, out string why, LastWorst);
+            // 1.0.2: windows that agree within RelTol but climb all the way (cold start: +5 % a window) are not a steady state
+            if (ok && StillRising(Recent, Opt.TrendTol, Opt.AbsTol, StatItems, out string rwhy)) { ok = false; why = rwhy; TrendRefusals++; }
             LastUnstable = ok ? "" : why;
             if (ok)
             {
@@ -425,6 +433,79 @@ namespace PlanetFreeze
             public double Tol;
             public double Ratio => Tol > 0 ? Math.Abs((double)A - B) / Tol : (A == B ? 0 : double.PositiveInfinity);
             public override string ToString() => $"{(ItemId < 0 ? "hash" : "item " + ItemId)}: {A} vs {B} (tolerance {Tol:0})";
+        }
+
+        /// <summary>Windows refused by the trend rule since this core was made (diagnostic).</summary>
+        public int TrendRefusals;
+
+        /// <summary>Average of the windows' hash and production registers (for the quick refreeze trend test).</summary>
+        WindowRecord QuickAverage(IList<WindowRecord> w)
+        {
+            var a = new WindowRecord(Layout);
+            int len = int.MaxValue;
+            foreach (var r in w) len = Math.Min(len, Math.Min(r.Prod.Length, r.StatLength));
+            if (len == int.MaxValue) len = 0;
+            a.Prod = new long[len];
+            a.StatLength = len;
+            long h = 0;
+            foreach (var r in w) { h += r.Power[4]; for (int i = 1; i < len; i++) a.Prod[i] += r.Prod[i]; }
+            a.Power[4] = (long)Math.Round((double)h / w.Count);
+            for (int i = 1; i < len; i++) a.Prod[i] = (long)Math.Round((double)a.Prod[i] / w.Count);
+            return a;
+        }
+
+        /// <summary>
+        /// 1.0.2 trend rule. True when the research hash or one of the three largest production registers never falls
+        /// from one window to the next and ends more than <paramref name="trendTol"/> x the last value (+ absTol) above
+        /// the first: the factory is still ramping up (cold start, a jam just cleared) and freezing now would replay a
+        /// rate it is about to leave. Only rising output counts - output cannot rise for ever, so a ramping factory
+        /// freezes once it levels off; falling output (demand-driven factories with blocked products) is left to the
+        /// normal rule. Production registers are machine output, not tower deltas, which ships make lumpy.
+        /// </summary>
+        public static bool StillRising(IList<WindowRecord> w, double trendTol, long absTol, int[] statItems, out string why, bool hashExempt = false)
+        {
+            why = null;
+            if (trendTol <= 0 || w == null || w.Count < 2) return false;
+            var series = new List<KeyValuePair<string, long[]>>();
+            if (!hashExempt)
+            {
+                var h = new long[w.Count];
+                for (int k = 0; k < w.Count; k++) h[k] = w[k].Power[4];
+                series.Add(new KeyValuePair<string, long[]>("hash", h));
+            }
+            int len = int.MaxValue;
+            foreach (var r in w) len = Math.Min(len, Math.Min(r.Prod?.Length ?? 0, r.StatLength));
+            if (len == int.MaxValue) len = 0;
+            var tops = new List<KeyValuePair<int, long>>();
+            for (int i = 1; i < len; i++)
+            {
+                long sum = 0;
+                foreach (var r in w) sum += r.Prod[i];
+                if (sum > 0) tops.Add(new KeyValuePair<int, long>(i, sum));
+            }
+            tops.Sort((x, y) => y.Value.CompareTo(x.Value));
+            for (int t = 0; t < tops.Count && t < 3; t++)
+            {
+                int i = tops[t].Key;
+                var v = new long[w.Count];
+                for (int k = 0; k < w.Count; k++) v[k] = w[k].Prod[i];
+                int item = statItems != null && i < statItems.Length ? statItems[i] : 0;
+                series.Add(new KeyValuePair<string, long[]>(item > 0 ? "made " + item : "stat " + i, v));
+            }
+            foreach (var kv in series)
+            {
+                var v = kv.Value;
+                bool falls = false;
+                for (int k = 1; k < v.Length; k++) if (v[k] < v[k - 1]) { falls = true; break; }
+                if (falls) continue;
+                long first = v[0], last = v[v.Length - 1];
+                if (last - first > trendTol * Math.Abs(last) + absTol)
+                {
+                    why = $"still rising: {kv.Key} {first} -> {last} (+{100.0 * (last - first) / Math.Max(1, Math.Abs(last)):0.0} %, trend tolerance {100 * trendTol:0.#} %)";
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>

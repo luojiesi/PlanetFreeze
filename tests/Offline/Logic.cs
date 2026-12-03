@@ -31,6 +31,7 @@ public static class Logic
         CarryPure();
         CarryStats();
         StableUnit();
+        TrendUnit();
         Defaults();
         BalanceOptions();
         BalanceUnit();
@@ -58,6 +59,7 @@ public static class Logic
         SlowMeasuring();
         QuickRefreeze();
         MatrixLimitedTech();
+        WakeRequest();
         Stagger();
         OutsideAtFreeze();
         StateFile();
@@ -198,6 +200,59 @@ public static class Logic
         bool small = FreezeCore.WindowsStable(new[] { Win(l, 0, 0, 0), Win(l, 30, -30, 0), Win(l, 0, 0, 0) }, 30, 0.03, 0, out _)
                      && !FreezeCore.WindowsStable(new[] { Win(l, 0, 0, 0), Win(l, 31, 0, 0), Win(l, 0, 0, 0) }, 30, 0.03, 0, out _);
         Check(same && tol && item && hash && small, $"WindowsStable: equal windows agree; inside abs + rel x max agree; an item 200 off ({why1}) or the hash 100000 off ({why2}) does not; the absolute tolerance is inclusive (30 yes, 31 no)");
+    }
+
+    // 1.0.2 trend rule (numbers from the user's game, 2026-12-02: 乌鸦座ι - 4号星 was frozen climbing 221 -> 243 M hash)
+    static WindowRecord TW(SlotLayout l, long hash, params long[] prod)
+    {
+        var w = new WindowRecord(l);
+        w.Power[4] = hash;
+        w.StatLength = 8;
+        for (int i = 0; i < prod.Length && i + 1 < 8; i++) w.Prod[i + 1] = prod[i];
+        w.Close(l);
+        return w;
+    }
+
+    static void TrendUnit()
+    {
+        var l = SlotLayout.Build(new List<int> { 1 }, new List<bool> { false }, new List<int[]> { new[] { A, B } }, new List<int[]> { new[] { 100, 100 } });
+        var climb = new[] { TW(l, 221105004), TW(l, 231445580), TW(l, 242697644) };
+        bool stableAnyway = FreezeCore.WindowsStable(climb, 30, 0.15, 0.01, out _);
+        bool climbHeld = FreezeCore.StillRising(climb, 0.03, 30, null, out string why1) && why1.Contains("hash");
+        bool healthy = !FreezeCore.StillRising(new[] { TW(l, 291593520), TW(l, 291615500), TW(l, 290648414) }, 0.03, 30, null, out _);
+        bool slow = !FreezeCore.StillRising(new[] { TW(l, 255111156), TW(l, 255578852), TW(l, 256658836) }, 0.03, 30, null, out _);   // +0.6 %
+        bool falling = !FreezeCore.StillRising(new[] { TW(l, 0, 206808), TW(l, 0, 195000), TW(l, 0, 181408) }, 0.03, 30, null, out _);
+        bool zigzag = !FreezeCore.StillRising(new[] { TW(l, 100_000_000), TW(l, 108_000_000), TW(l, 104_000_000), TW(l, 110_000_000) }, 0.03, 30, null, out _);
+        bool prodHeld = FreezeCore.StillRising(new[] { TW(l, 0, 317347, 50, 40), TW(l, 0, 322000, 50, 40), TW(l, 0, 328439, 50, 40) }, 0.03, 30, new[] { 0, 1104, 0, 0 }, out string why2) && why2.Contains("made 1104");
+        bool smallIgnored = !FreezeCore.StillRising(new[] { TW(l, 0, 9000, 8000, 7000, 100), TW(l, 0, 9000, 8000, 7000, 200), TW(l, 0, 9000, 8000, 7000, 400) }, 0.03, 30, null, out _);
+        bool off = !FreezeCore.StillRising(climb, 0, 30, null, out _);
+        bool exempt = !FreezeCore.StillRising(climb, 0.03, 30, null, out _, hashExempt: true);
+        Check(stableAnyway && climbHeld && healthy && slow && falling && zigzag && prodHeld && smallIgnored && off && exempt,
+            $"trend rule: a climb of +4.7 % a window passes WindowsStable at RelTol 0.15 ({stableAnyway}) but is held ({why1}); flat (±0.3 %), slow (+0.6 %), falling, zigzag windows freeze; a top-3 product rising is held ({why2}); a 4th product rising is not looked at; TrendTol 0 = off; Tech-exempt hash ignored");
+    }
+
+    static void WakeRequest()
+    {
+        MainManager.UpdatePeriod = 1; MainManager.FocusLocalFactory = true;
+        FreezeManager.Configure(FreezeMode.Auto, "", O());
+        var sim = World(3, (i, s) => { s.F[i] = MakeFactory(i, 371 + i); });
+        SetLocal(sim.F[0].planet);
+        sim.Run(5401);
+        bool frozen = sim.M(1).Mode == FactoryMode.Frozen && sim.M(2).Mode == FactoryMode.Frozen;
+        string r = FreezeManager.RequestWake(sim.F[1].planetId, "belt 827 cleared");
+        sim.Run(1);
+        var w = sim.M(1).LastWakes.Last();
+        bool woke = sim.M(1).Mode == FactoryMode.Measuring && sim.M(1).Wakes[(int)WakeReason.Layout] == 1 && w.Note == "belt 827 cleared"
+                    && sim.M(1).Core.QuickRef == null && sim.M(2).Mode == FactoryMode.Frozen && sim.M(2).Wakes.Sum() == 0;
+        int restarts = sim.M(1).MeasureRestarts;
+        sim.Run(100);
+        FreezeManager.RequestWake(sim.F[1].planetId);
+        sim.Run(1);
+        bool restarted = sim.M(1).MeasureRestarts == restarts + 1 && sim.M(1).Mode == FactoryMode.Measuring;
+        sim.Run(3 * 3600 + 10);
+        bool refrozen = sim.M(1).Mode == FactoryMode.Frozen;
+        Check(frozen && woke && restarted && refrozen && r.Contains("re-measure"),
+            $"RequestWake: only that frozen factory wakes, as a Layout wake with the tool's note and no quick refreeze ({w}); a request while measuring restarts the windows; it freezes again after K fresh windows");
     }
 
     // ================================================================== fake game
@@ -627,8 +682,8 @@ public static class Logic
     static void Defaults()
     {
         var o = new FreezeOptions();
-        Check(o.WindowTicks == 3600 && o.StableWindows == 3 && o.RelTol == 0.15 && o.AbsTol == 30 && o.PlanetRelTol == 0.01 && o.SlackTicks == 3600 && o.MaxTicks == 36000 && o.RegimeTicks == 1800 && o.GrowAfter == 4 && o.MaxWindowMult == 4 && o.LowFlowPerMin == 30000 && o.ThrottleWake == 2 && o.ThrottleAvgWake == 2 && o.UnstableAfter == 4 && o.UnstableN == 1 && o.QuickRefreeze && o.Model == FreezeModel.H && !o.CatchUp,
-            "defaults: W 3600, K 3, RelTol 0.15, AbsTol 30, PlanetRelTol 0.01, SlackTicks 3600, MaxTicks 36000, RegimeTicks 1800, GrowAfter 4, MaxWindowMult 4, LowFlowPerMin 30000, throttle wakes off (2), UnstableAfter 4, UnstableN 1 (slow measuring off), QuickRefreeze on, FreezeModel G, catch-up off");
+        Check(o.WindowTicks == 3600 && o.StableWindows == 3 && o.RelTol == 0.15 && o.AbsTol == 30 && o.PlanetRelTol == 0.01 && o.SlackTicks == 3600 && o.MaxTicks == 36000 && o.RegimeTicks == 1800 && o.GrowAfter == 4 && o.MaxWindowMult == 4 && o.LowFlowPerMin == 30000 && o.ThrottleWake == 2 && o.ThrottleAvgWake == 2 && o.UnstableAfter == 4 && o.UnstableN == 1 && o.QuickRefreeze && o.Model == FreezeModel.H && !o.CatchUp && o.TrendTol == 0.03,
+            "defaults: W 3600, K 3, RelTol 0.15, AbsTol 30, PlanetRelTol 0.01, SlackTicks 3600, MaxTicks 36000, RegimeTicks 1800, GrowAfter 4, MaxWindowMult 4, LowFlowPerMin 30000, throttle wakes off (2), UnstableAfter 4, UnstableN 1 (slow measuring off), QuickRefreeze on, FreezeModel G, catch-up off, TrendTol 0.03");
         string t2 = FreezeManager.SetOption("RegimeTicks", 900) + FreezeManager.SetOption("GrowAfter", 3) + FreezeManager.SetOption("MaxWindowMult", 8) + FreezeManager.SetOption("LowFlowPerMin", 12345);
         var oo = FreezeManager.Options;
         FreezeManager.SetOption("UnstableN", 4);

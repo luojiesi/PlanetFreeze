@@ -251,6 +251,32 @@ namespace PlanetFreeze
         public static int ConfigSerial => configSerial;
         static int configSerial;
 
+        // ------------------------------------------------------------------ wake requests (1.0.2)
+
+        static readonly Dictionary<int, string> wakeRequests = new Dictionary<int, string>();
+
+        /// <summary>
+        /// Asks the factory of <paramref name="planetId"/> to measure from scratch at its next tick: a frozen factory wakes
+        /// (as a Layout wake, so no quick refreeze on the old rates), a measuring one restarts its windows. For tools that
+        /// change a planet without building anything - e.g. clearing a jammed belt - whose effect a frozen replay would
+        /// otherwise hide until the next periodic wake. Any thread; cheap; repeated requests before the tick merge.
+        /// </summary>
+        public static string RequestWake(int planetId, string note = null)
+        {
+            lock (wakeRequests) wakeRequests[planetId] = string.IsNullOrEmpty(note) ? "wake requested" : note;
+            return $"planet {planetId}: re-measure requested";
+        }
+
+        internal static string TakeWakeRequest(int planetId)
+        {
+            lock (wakeRequests)
+            {
+                if (wakeRequests.Count == 0 || !wakeRequests.TryGetValue(planetId, out string n)) return null;
+                wakeRequests.Remove(planetId);
+                return n;
+            }
+        }
+
         /// <summary>Bumped by every tech unlock (GameHistoryData.NotifyTechUnlock); diagnostics only since 0.7.7.2.</summary>
         public static int TechSerial => techSerial;
         static int techSerial;
@@ -321,6 +347,7 @@ namespace PlanetFreeze
                 case "abstol": o.AbsTol = (long)value; break;
                 case "reltol": o.RelTol = value; break;
                 case "planetreltol": o.PlanetRelTol = value; break;
+                case "trendtol": o.TrendTol = value; break;
                 case "slackticks": o.SlackTicks = (int)value; break;
                 case "regimeticks": o.RegimeTicks = (int)value; break;
                 case "growafter": o.GrowAfter = (int)value; break;
@@ -344,7 +371,7 @@ namespace PlanetFreeze
                 case "balancereltol": o.BalanceRelTol = value; break;
                 case "balanceabspermin": o.BalanceAbsPerMin = value; break;
                 case "balancegate": o.BalanceGate = value != 0; break;
-                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate)");
+                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, TrendTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate)");
             }
             Configure(Mode, PlanetsText, o);
             SyncConfig();
@@ -356,7 +383,7 @@ namespace PlanetFreeze
 
         public static string OptionsText() =>
             $"FreezeMode={Mode} FreezePlanets=[{PlanetsText}] WindowTicks={Options.WindowTicks} StableWindows={Options.StableWindows} " +
-            $"AbsTol={Options.AbsTol} RelTol={Options.RelTol.ToString(CultureInfo.InvariantCulture)} PlanetRelTol={Options.PlanetRelTol.ToString(CultureInfo.InvariantCulture)} SlackTicks={Options.SlackTicks} MaxTicks={Options.MaxTicks} " +
+            $"AbsTol={Options.AbsTol} RelTol={Options.RelTol.ToString(CultureInfo.InvariantCulture)} PlanetRelTol={Options.PlanetRelTol.ToString(CultureInfo.InvariantCulture)} TrendTol={Options.TrendTol.ToString(CultureInfo.InvariantCulture)} SlackTicks={Options.SlackTicks} MaxTicks={Options.MaxTicks} " +
             $"RegimeTicks={Options.RegimeTicks} GrowAfter={Options.GrowAfter} MaxWindowMult={Options.MaxWindowMult} LowFlowPerMin={Options.LowFlowPerMin.ToString(CultureInfo.InvariantCulture)} " +
             $"ThrottleWake={Options.ThrottleWake.ToString(CultureInfo.InvariantCulture)} ThrottleAvgWake={Options.ThrottleAvgWake.ToString(CultureInfo.InvariantCulture)} UnstableAfter={Options.UnstableAfter} UnstableN={Options.UnstableN} QuickRefreeze={Options.QuickRefreeze} RayReceivers={Options.RayReceivers} DysonTol={Options.DysonTol.ToString(CultureInfo.InvariantCulture)} CriticalMinShare={Options.CriticalMinShare.ToString(CultureInfo.InvariantCulture)} " +
             $"FreezeModel={Options.Model} CatchUp={Options.CatchUp} DSigma={Options.DSigma.ToString(CultureInfo.InvariantCulture)} " +

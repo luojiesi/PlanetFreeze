@@ -34,13 +34,18 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
    change of all its interstellar stations, the vessel traffic, production and consumption are recorded.
 2. **Stable?** When `FreezeStableWindows` (3) windows in a row agree within the tolerances, the planet freezes.
    Planets with almost no flow freeze on a mass-balance test instead. Planets that never settle stay simulated.
+   A planet whose output is still climbing (research, or one of its three largest products, rising through every
+   window by more than `FreezeTrendTol`, 3 %) keeps measuring even when the windows agree: a cold start or a jam just
+   cleared is not frozen half way up. Only rising output counts — it cannot rise for ever, so the planet freezes once
+   it levels off.
 3. **Frozen.** The planet is left out of the game's factory update. Every tick each station slot gets the measured
    average flow (per-item pools: a slot that runs dry or full hands its share to the planet's other slots), statistics
    are registered as measured, research is credited, ray receivers (optional) keep requesting their measured power.
 4. **Waking.** A slot running out of room or stock beyond a slack, a change of route / slot / building on the planet,
    a technology that changes the planet's speed, the player arriving, or simply `FreezeMaxTicks` (10 game minutes)
    wakes the planet; it is simulated for real and measured again (a quick re-freeze after one matching window when the
-   rates did not change).
+   rates did not change and the output has not risen since). Tools can also ask for a re-measure
+   (`FreezeManager.RequestWake(planetId, note)`, e.g. after clearing a jammed belt on a frozen planet).
 5. **Saves.** The frozen state is written next to the config (`BepInEx/config/PlanetFreeze/state-<seed>-<tick>.pfz`)
    whenever the game saves, and restored when that save is loaded, so a reload does not start measuring from zero.
    Nothing is added to the save file itself: remove the mod and the next load simulates every planet normally.
@@ -64,6 +69,7 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
 | `General / UpdatePeriod` | 1 | SampleAndHoldSim's frame skipping; keep 1 with freezing |
 | `Freeze / FreezeWindowTicks` | 3600 | length of a measuring window |
 | `Freeze / FreezeStableWindows` | 3 | windows that must agree before freezing |
+| `Freeze / FreezeTrendTol` | 0.03 | output still rising by more than this through every window: keep measuring (0 = off) |
 | `Freeze / FreezeMaxTicks` | 36000 | a frozen planet is re-measured after this long |
 | `Freeze / FreezeRayReceivers` | false | let planets with ray receivers freeze |
 

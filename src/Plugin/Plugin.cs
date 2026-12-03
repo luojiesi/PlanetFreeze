@@ -24,7 +24,7 @@ namespace PlanetFreeze
         // Planet Freeze (整星冻结): based on starfi5h's SampleAndHoldSim 0.7.7 (MIT); own GUID, assembly name and config file.
     // Whole-planet freezing added; the upstream frame-skipping (UpdatePeriod) is still there.
         public const string NAME = "Planet Freeze";
-        public const string VERSION = "1.0.1";
+        public const string VERSION = "1.0.2";
         public static Plugin instance;
         Harmony harmony;
 
@@ -69,6 +69,7 @@ namespace PlanetFreeze
             FreezeAbsTol = Config.Bind("Freeze", "FreezeAbsTol", 30, "Absolute tolerance (items per window, per item summed over all stations; also hash).");
             FreezeRelTol = Config.Bind("Freeze", "FreezeRelTol", 0.15f, "Relative tolerance (fraction of max(|a|, |b|) of the two window sums compared).");
             FreezePlanetRelTol = Config.Bind("Freeze", "FreezePlanetRelTol", 0.01f, "Planet-relative tolerance for items: fraction of the largest |item window sum| of the planet.");
+            FreezeTrendTol = Config.Bind("Freeze", "FreezeTrendTol", 0.03f, "Do not freeze a factory whose research hash or one of its three largest products rises through every window by more than this share (still ramping up: cold start, a jam just cleared). 0 = off. 产出还在一路上升（冷启动、刚清完堵带）的星先不冻。");
             FreezeSlackTicks = Config.Bind("Freeze", "FreezeSlackTicks", 3600, "Bounds slack of a frozen slot = |rate per tick| x this (at least 64): count below -slack or above max + slack wakes the factory.");
             FreezeMaxTicks = Config.Bind("Freeze", "FreezeMaxTicks", 36000, "A frozen factory is re-measured after this many ticks.");
             FreezeRegimeTicks = Config.Bind("Freeze", "FreezeRegimeTicks", 1800, "A low slot above half its max (or a high slot below half) must stay so this many consecutive ticks to wake the factory.");
@@ -121,7 +122,7 @@ namespace PlanetFreeze
         public ConfigEntry<string> FreezeModelEntry, FreezeShadowVariants;
         public ConfigEntry<float> FreezeDSigma, FreezeAdaptStep, FreezeAdaptMax, FreezeAdaptWakeLow;
         public ConfigEntry<int> FreezeAdaptTicks;
-        public ConfigEntry<float> FreezeRelTol, FreezePlanetRelTol;
+        public ConfigEntry<float> FreezeRelTol, FreezePlanetRelTol, FreezeTrendTol;
         public ConfigEntry<float> FreezeBalanceRelTol, FreezeBalanceAbsPerMin;
         public ConfigEntry<bool> FreezeBalanceGate;
 
@@ -134,6 +135,7 @@ namespace PlanetFreeze
                 AbsTol = FreezeAbsTol.Value,
                 RelTol = FreezeRelTol.Value,
                 PlanetRelTol = FreezePlanetRelTol.Value,
+                TrendTol = FreezeTrendTol.Value,
                 SlackTicks = FreezeSlackTicks.Value,
                 MaxTicks = FreezeMaxTicks.Value,
                 RegimeTicks = FreezeRegimeTicks.Value,
@@ -174,6 +176,7 @@ namespace PlanetFreeze
             FreezeAbsTol.Value = (int)o.AbsTol;
             FreezeRelTol.Value = (float)o.RelTol;
             FreezePlanetRelTol.Value = (float)o.PlanetRelTol;
+            FreezeTrendTol.Value = (float)o.TrendTol;
             FreezeSlackTicks.Value = o.SlackTicks;
             FreezeMaxTicks.Value = o.MaxTicks;
             FreezeRegimeTicks.Value = o.RegimeTicks;

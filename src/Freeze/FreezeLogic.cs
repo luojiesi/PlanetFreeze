@@ -86,6 +86,7 @@ namespace PlanetFreeze
             if (configChanged) buildingsEntity = int.MinValue;   // FreezeRayReceivers may have changed
             bool sigDue = (time + Index) % SignaturePeriod == 0;
             bool cand = IsCandidate(isLocal, sigDue || configChanged);
+            string wakeRequest = FreezeManager.TakeWakeRequest(factory.planetId);   // 1.0.2: e.g. a jammed belt was cleared
 
             switch (Mode)
             {
@@ -97,7 +98,7 @@ namespace PlanetFreeze
                     if (!cand) { ToNormal(time); break; }
                     if (configChanged) { WindowMult = 1; SlowPeriod = 0; UnstableFails = 0; }
                     if (LayoutChanged != null) { LayoutChanged = null; PendingRestart = true; }
-                    if (configChanged || PendingRestart) { MeasureRestarts++; StartMeasuring(time); break; }
+                    if (configChanged || PendingRestart || wakeRequest != null) { MeasureRestarts++; StartMeasuring(time); break; }
                     if (PendingFreeze)
                     {
                         PendingFreeze = false;
@@ -121,7 +122,8 @@ namespace PlanetFreeze
                     string note = "";
                     string layoutNow = LayoutChanged;
                     LayoutChanged = null;
-                    if (configChanged) r = WakeReason.Config;
+                    if (wakeRequest != null) { r = WakeReason.Layout; note = wakeRequest; pending = -1; }   // first: never a quick refreeze on the old rates
+                    else if (configChanged) r = WakeReason.Config;
                     else if (pending >= 0) r = (WakeReason)pending;
                     // a removal / build / slot change on this planet: wake at the next tick start, not at the 60-tick check
                     else if (layoutNow != null) { r = WakeReason.Layout; note = layoutNow; }

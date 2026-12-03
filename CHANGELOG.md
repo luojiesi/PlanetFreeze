@@ -1,3 +1,17 @@
+## Planet Freeze 1.0.2 (2026-12-02)
+- Planets still ramping up are no longer frozen half way up. Seen in a real game: a new white-matrix planet was frozen
+  while its research climbed 221 → 231 → 243 M a window (+4.7 % a window — inside the 15 % window tolerance), then
+  replayed that rate for 10–20 minutes, woke, climbed a little and was frozen again. Now the research hash and the three
+  largest production registers must not rise through all windows by more than `FreezeTrendTol` (new, default 0.03;
+  0 = off); the same check refuses a quick re-freeze when the first window after a wake is that much above the frozen
+  rates. Only rising output is held back (a ramp ends); falling output, typical of planets whose products back up,
+  is left to the normal rule. Checked against the windows of the 40 frozen planets of that game: 4 are held, all
+  really rising; the other 36 freeze as before.
+- New `FreezeManager.RequestWake(planetId, note)`: a tool that changed a planet without building anything (clearing a
+  jammed belt) asks for a re-measure; a frozen planet wakes at its next tick (as a Layout wake, no quick re-freeze on
+  the old rates), a measuring one restarts its windows.
+- Offline tests 239 / 239.
+
 ## Planet Freeze 1.0.1 (2026-12-02)
 - Bug (seen in a real game): proliferator points of station slots drifted on frozen planets. Two fuel towers of one planet
   feeding the same stars ended at 0 points and at 30–39 points an item (a sprayed item has 4); supply towers fed only by
