@@ -24,7 +24,7 @@ namespace PlanetFreeze
         // Planet Freeze (整星冻结): based on starfi5h's SampleAndHoldSim 0.7.7 (MIT); own GUID, assembly name and config file.
     // Whole-planet freezing added; the upstream frame-skipping (UpdatePeriod) is still there.
         public const string NAME = "Planet Freeze";
-        public const string VERSION = "1.0.0";
+        public const string VERSION = "1.0.1";
         public static Plugin instance;
         Harmony harmony;
 

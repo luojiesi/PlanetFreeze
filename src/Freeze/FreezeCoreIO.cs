@@ -7,7 +7,7 @@ namespace PlanetFreeze
 {
     public sealed partial class FreezeCore
     {
-        public const int IOVersion = 8;
+        public const int IOVersion = 9;   // 9 (1.0.1): arrival count / points per slot and window
 
         static void W(BinaryWriter w, long[] a) { w.Write(a?.Length ?? -1); if (a != null) foreach (long v in a) w.Write(v); }
         static void W(BinaryWriter w, int[] a) { w.Write(a?.Length ?? -1); if (a != null) foreach (int v in a) w.Write(v); }
@@ -47,6 +47,7 @@ namespace PlanetFreeze
             W(w, PoolAcc); W(w, PoolAccInc); W(w, PoolBank); W(w, PoolIncBank); W(w, PoolBankRun); W(w, PoolRegimeRun); W(w, PoolRot);
             w.Write(Adapt); w.Write(AdaptDownRun); w.Write(AdaptUpRun); w.Write(AdaptLowRun); w.Write(AdaptDownSteps); w.Write(AdaptUpSteps);
             w.Write(NumDysonReq); w.Write(AccDysonReq); w.Write(AvgDysonCoef); w.Write(AvgDysonGen); w.Write(DysonSamples);
+            W(w, NumInCount); W(w, NumInInc); W(w, AccArr);
             w.Write(Recent.Count);
             foreach (var r in Recent)
             {
@@ -58,6 +59,7 @@ namespace PlanetFreeze
                 w.Write(r.DysonReq); w.Write(r.DysonCoefSum); w.Write(r.DysonGenSum); w.Write(r.DysonSamples);
                 w.Write(r.ItemTotals?.Count ?? 0);
                 if (r.ItemTotals != null) foreach (var kv in r.ItemTotals) { w.Write(kv.Key); w.Write(kv.Value); }
+                W(w, r.InCount); W(w, r.InInc);
             }
         }
 
@@ -119,6 +121,9 @@ namespace PlanetFreeze
             c.Adapt = r.ReadDouble(); c.AdaptDownRun = r.ReadInt32(); c.AdaptUpRun = r.ReadInt32(); c.AdaptLowRun = r.ReadInt32(); c.AdaptDownSteps = r.ReadInt32(); c.AdaptUpSteps = r.ReadInt32();
             c.RecomputeItemTables();
             c.NumDysonReq = r.ReadInt64(); c.AccDysonReq = r.ReadInt64(); c.AvgDysonCoef = r.ReadDouble(); c.AvgDysonGen = r.ReadDouble(); c.DysonSamples = r.ReadInt32();
+            c.NumInCount = RL(r); c.NumInInc = RL(r); c.AccArr = RL(r);
+            foreach (var a in new Array[] { c.NumInCount, c.NumInInc, c.AccArr })
+                if (a == null || a.Length != l.SlotCount) throw new InvalidDataException("arrival arrays");
             int nw = r.ReadInt32();
             if (nw < 0 || nw > 64) throw new InvalidDataException("windows");
             for (int k = 0; k < nw; k++)
@@ -135,6 +140,8 @@ namespace PlanetFreeze
                 if (ni < 0 || ni > MaxLen) throw new InvalidDataException("item totals");
                 w.ItemTotals = new Dictionary<int, long>();
                 for (int i = 0; i < ni; i++) { int key = r.ReadInt32(); w.ItemTotals[key] = r.ReadInt64(); }
+                w.InCount = RL(r); w.InInc = RL(r);
+                if (w.InCount?.Length != l.SlotCount || w.InInc?.Length != l.SlotCount) throw new InvalidDataException("window arrival arrays");
                 foreach (var a in new Array[] { w.Count, w.Inc, w.Level, w.MinCount, w.MaxCount })
                     if (a == null || a.Length != l.SlotCount) throw new InvalidDataException("window slot arrays");
                 c.Recent.Add(w);

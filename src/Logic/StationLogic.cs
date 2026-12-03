@@ -320,6 +320,11 @@ namespace PlanetFreeze
                 data.deltaInc[i] += station.storage[i].inc - data.tmpInc[i];
 
                 // 在正常模式下, 一個物流塔一幀最多有16 slot * 4 stack = 64 cargo/tick的進出
+                if (data.deltaCount[i] > 64 || data.deltaCount[i] < -64)
+                {   // 1.0.1: the points are cut in the same proportion as the count
+                    int lim = data.deltaCount[i] > 0 ? 64 : -64;
+                    data.deltaInc[i] = (int)((long)data.deltaInc[i] * lim / data.deltaCount[i]);
+                }
                 if (data.deltaCount[i] > 64)
                 {
                     //Log.Debug($"station:{station.planetId}-{station.id} [{i}] itemId:{station.storage[i].itemId} delta:{data.deltaCount[i]}");
@@ -350,6 +355,7 @@ namespace PlanetFreeze
             {
                 station.storage[i].count += data.deltaCount[i];
                 station.storage[i].inc += data.deltaInc[i];
+                if (station.storage[i].inc < 0) station.storage[i].inc = 0;
                 if (station.storage[i].count < MainManager.StationStoreLowerbound)
                 {
                     //Log.Debug($"station{station.id} - store{i}: {station.storage[i].count}");

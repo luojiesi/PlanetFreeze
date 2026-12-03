@@ -1,3 +1,32 @@
+## Planet Freeze 1.0.1 (2026-12-02)
+- Bug (seen in a real game): proliferator points of station slots drifted on frozen planets. Two fuel towers of one planet
+  feeding the same stars ended at 0 points and at 30–39 points an item (a sprayed item has 4); supply towers fed only by
+  4-point items held 1.8–3.8 an item. Measured on one tower: running, 59 items left with 1888 points (32 an item, its own
+  stock ratio); frozen, 151 items left with 198 points.
+  - Items that leave a tower in the frozen replay now take that tower's own points, as the game's `split_inc` gives them
+    (before: the measured window's ratio, for pools the whole pool's ratio, so a low tower went below 0, was clamped to 0 -
+    points made from nothing - and its twin kept piling up).
+  - Items that arrive now get the points of the measured ARRIVALS (ticks whose count rose), when that differs from the net
+    ratio: a supply tower that ships of other planets also emptied while it was measured had a net ratio of nothing in
+    particular (2.5 replayed for 4).
+  - Pools: the points of arriving items had their own carry, apart from the items'. A tick whose points came due
+    while no item did put them all on the pool's FIRST tower, and every split's remainder went to the first towers
+    (seen: the first 奇异湮灭燃料棒 supply tower at 6.6–7.8 points an item, its nine twins at 1.8–3.8, although the
+    measured flow was exactly 4). Now each tower's arriving items bring the measured points per item, carried per tower.
+- Bug: warpers fed by belt were replayed without the station's limit. A frozen tower whose vessels flew less than while
+  measured piled up warpers from nothing (seen: 64 interstellar stations holding 51–132 of 50). The replay now keeps
+  the count within [0, warperMaxCount], as the game's belt does.
+- Bug: statistics of a pooled item follow what really moved once a tower of the pool is full or dry, but moves were
+  counted by each tower's own measured sign: a tower that joined the pool by its ports (rate 0 while measured) was not
+  counted, a tower in both pools could be counted backwards. Moves are now counted in the pool's direction.
+- Smaller: a slot's replayed points never go below 0 without items any more (the clamp to 0 would have made points);
+  `ActiveEnd`'s ±64 count limit now cuts the points in the same proportion; `IdleEnd` (UpdatePeriod > 1) keeps points
+  at 0 or above.
+- State file core version 9 (arrival counts per slot and window): a 1.0.0 state file's planets are not restored, they
+  measure again after the first load.
+- First release on Thunderstore; own icon (the SampleAndHoldSim icon is no longer used).
+- Offline tests: 237 (TakePoints, ArrivalPoints, PoolStatsDirection new).
+
 ## Planet Freeze 1.0.0 (2026-11-30)
 - Own identity: plugin GUID `com.github.jiesiluo.planetfreeze`, name "Planet Freeze", assembly and namespace
   `PlanetFreeze`, config file `com.github.jiesiluo.planetfreeze.cfg` (until now the fork used SampleAndHoldSim's).

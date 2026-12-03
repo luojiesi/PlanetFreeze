@@ -16,6 +16,7 @@ namespace PlanetFreeze
         public int[] PoolItem;               // per pool: item id
         public long[] PoolNum, PoolNumInc;   // per pool: summed numerators (per Den ticks)
         public long[] PoolAcc, PoolAccInc;   // per pool: carries
+        public long[] PoolInCount, PoolInInc;   // output pools: summed arrival count / points of the members
         public long[] PoolBank, PoolIncBank, PoolCap;
         public int[] PoolBankRun, PoolRegimeRun, PoolRot;
         public SlotClass[] PoolClass;        // pooled fill level class from the measured windows
@@ -127,6 +128,10 @@ namespace PlanetFreeze
                 if (seen && mx > 0) { if (hi < 0.15 * mx) PoolClass[p] = SlotClass.Low; else if (lo > 0.85 * mx) PoolClass[p] = SlotClass.High; }
             }
             wBuf = new long[maxLen]; ownBuf = new long[maxLen];
+            PoolInCount = new long[m]; PoolInInc = new long[m];
+            if (NumInCount != null && NumInInc != null)
+                for (int p = 0; p < m; p++)
+                    if (keptOut[p]) foreach (int s in PoolSlots[p]) { PoolInCount[p] += NumInCount[s]; PoolInInc[p] += NumInInc[s]; }
             if (BlockedPoolKeys != null) for (int p = 0; p < m; p++) PoolBlocked[p] = BlockedPoolKeys.Contains(PoolKey(p));
         }
 
@@ -154,7 +159,7 @@ namespace PlanetFreeze
         }
 
         /// <summary>Model G: one tick of every pool. Writes applied / appliedInc of the pooled slots; pool Bank / Regime wakes.</summary>
-        void StepPools(long[] count, long[] applied, long[] appliedInc, ref WakeReason? wake, ref int wakeSlot)
+        void StepPools(long[] count, long[] inc, long[] applied, long[] appliedInc, ref WakeReason? wake, ref int wakeSlot)
         {
             if (PoolSlots == null) BuildPools();
             for (int s = 0; s < IsPooled.Length; s++) if (IsPooled[s]) { applied[s] = 0; appliedInc[s] = 0; }
@@ -208,20 +213,38 @@ namespace PlanetFreeze
                 }
                 else Split(mag, wBuf, len, wsum, aBuf, PoolRot[p]);
                 long moved = due >= 0 ? mag : -mag;
-                long incMoved = due != 0 ? incDue * moved / due : 0;
-                // proliferator points go with the items, in the pool's measured points-per-item ratio
-                long incAbs = Math.Abs(incMoved), incGiven = 0;
-                for (int i = 0; i < len; i++) { iBuf[i] = mag > 0 ? incAbs * aBuf[i] / mag : 0; incGiven += iBuf[i]; }
-                for (int i = 0; i < len && incGiven < incAbs; i++) if (aBuf[i] > 0) { iBuf[i]++; incGiven++; }
-                if (due == 0 && incDue != 0 && len > 0) { incMoved = incDue; iBuf[0] = Math.Abs(incDue); }
+                long incMoved;
+                bool takes = due < 0 || (due == 0 && PoolNum[p] < 0);
+                if (takes)
+                {   // items leave the towers: each tower's items take that tower's own points (TakeInc), never the pool's
+                    // ratio (that drained a low tower below 0 and let its twin pile up); nothing owed in points
+                    long got = 0;
+                    for (int i = 0; i < len; i++) { int s = sl[i]; iBuf[i] = TakeInc(inc[s], count[s], aBuf[i]); got += iBuf[i]; }
+                    incMoved = -got;
+                }
+                else
+                {   // items arrive: each tower's items bring the measured points per item, carried per tower (AccArr), so
+                    // every tower gets exactly its own items x the ratio over time. Before 1.0.1 the points had their own
+                    // carry: a tick whose points came due while no item did put them ALL on the pool's first tower (seen:
+                    // the first 黄棒 supply tower at 6.6-7.8 points an item, the others at 1.8-3.8), and the remainder of
+                    // each split always went to the first towers. The arrival ratio (ticks whose count rose) is used when
+                    // it differs from the net one.
+                    long inC = PoolNum[p], inI = Math.Max(0, PoolNumInc[p]);
+                    if (PoolInCount[p] > 0 && (PoolInCount[p] != PoolNum[p] || PoolInInc[p] != PoolNumInc[p])) { inC = PoolInCount[p]; inI = PoolInInc[p]; }
+                    long got = 0;
+                    for (int i = 0; i < len; i++) { iBuf[i] = Arrive(ref AccArr[sl[i]], aBuf[i], inC, inI); got += iBuf[i]; }
+                    incMoved = got;
+                    incDue = incMoved;   // nothing owed in points: they follow the items
+                }
                 long sign = due >= 0 ? 1 : -1, isign = incMoved >= 0 ? 1 : -1;
+                if (takes) isign = -1;
                 for (int i = 0; i < len; i++)
                 {
                     int s = sl[i];
                     applied[s] += sign * aBuf[i]; appliedInc[s] += isign * iBuf[i];
-                    RecordApplied(s, sign * aBuf[i]);
+                    RecordApplied(s, sign * aBuf[i], PoolNum[p] > 0 ? 1 : -1);
                 }
-                PoolBank[p] = due - moved; PoolIncBank[p] = incDue - incMoved;
+                PoolBank[p] = due - moved; PoolIncBank[p] = takes ? 0 : incDue - incMoved;
                 PoolApplied[p] += moved; PoolTicks[p]++; PoolLastAfter[p] = stockNow + moved;
                 if (Math.Abs(PoolBank[p]) > PoolCap[p])
                 {   // at its cap the pool stops owing more (as E's blocked / starved slot does): what does not fit is not made / taken

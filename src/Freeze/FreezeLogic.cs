@@ -631,6 +631,7 @@ namespace PlanetFreeze
                 if (k >= st.storage.Length || k >= d.deltaCount.Length) { PendingRestart = true; return; }
                 cur.Count[s] += d.deltaCount[k];
                 cur.Inc[s] += d.deltaInc[k];
+                if (d.deltaCount[k] > 0) { cur.InCount[s] += d.deltaCount[k]; cur.InInc[s] += d.deltaInc[k]; }
                 long cnt = st.storage[k].count;
                 cur.Sample(s, cnt);
                 if (cnt >= l.Max[s]) cur.FullTicks[s]++;
@@ -751,6 +752,11 @@ namespace PlanetFreeze
                 if (slow || core.NumWarp[s] != 0 || core.AccWarp[s] != 0)
                 {
                     long qw = FreezeCore.Carry(ref core.AccWarp[s], core.NumWarp[s], core.Den);
+                    // 1.0.1: within [0, warperMaxCount] as the game keeps it (a belt feeds warpers only below the max).
+                    // Unclamped, a tower whose ships flew less than while measured piled up warpers from nothing
+                    // (seen: 64 towers at 51-132 of 50).
+                    if (qw > 0) qw = Math.Min(qw, Math.Max(0, st.warperMaxCount - st.warperCount));
+                    else if (qw < 0) qw = Math.Max(qw, -Math.Max(0, st.warperCount));
                     if (qw != 0) st.warperCount += (int)qw;
                 }
             }

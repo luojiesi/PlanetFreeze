@@ -78,6 +78,9 @@ public static class Logic
         PoolingSim();
         PoolPorts();
         OwnFirst();
+        TakePoints();
+        ArrivalPoints();
+        PoolStatsDirection();
         Dispatch701();
         BlockedPool(FreezeModel.G);
         BlockedPool(FreezeModel.H);
@@ -247,7 +250,7 @@ public static class Logic
         ps.genCursor = 1;
         f.powerSystem = ps;
         var st = (StationComponent)FormatterServices.GetUninitializedObject(typeof(StationComponent));
-        st.id = 1; st.isVeinCollector = veinCollector; st.warperCount = 50;
+        st.id = 1; st.isVeinCollector = veinCollector; st.warperCount = 50; st.warperMaxCount = 1000;   // the test belt adds warpers without the game's max-50 gate
         st.storage = new StationStore[3];
         st.storage[0] = new StationStore { itemId = A, count = 9000, max = 10000, localLogic = ELogisticStorage.Demand };
         st.storage[1] = new StationStore { itemId = Mx, count = 0, max = maxM, localLogic = ELogisticStorage.Supply };
@@ -1045,6 +1048,95 @@ public static class Logic
         Check(rep.Contains("would-be frozen share") && rep.Contains("a minute, real / model: hash") && rep.Contains("宇宙矩阵 6006 made"),
             "report: big-planet would-be frozen share and absolute numbers a minute: " + rep.Split('\n').FirstOrDefault(x => x.Contains("a minute"))?.Trim());
         FreezeManager.InitShadow(false, null);
+    }
+
+    // 1.0.1: items that leave a tower take THAT tower's points (as the game's split_inc), not the measured ratio. Seen in a
+    // real game 2026-12-02: two fuel towers of one planet feeding the same stars, one at 0 points, its twin at 30–39 an item.
+    static void TakePoints()
+    {
+        Check(FreezeCore.TakeInc(10, 4, 1) == 2 && FreezeCore.TakeInc(10, 4, 3) == 7 && FreezeCore.TakeInc(10, 4, 4) == 10 && FreezeCore.TakeInc(0, 4, 2) == 0 && FreezeCore.TakeInc(7, 0, 2) == 0,
+            "TakeInc gives what the game's split_inc gives (10 points on 4 items: 1 -> 2, 3 -> 7, all -> 10)");
+        foreach (var m in new[] { FreezeModel.H, FreezeModel.G, FreezeModel.E })
+        {
+            // input towers (belts take 0.5 a tick from each), measured at 4 points an item; stocks: one at 0 points, one at 8
+            var c = TwoTowers(m, A, -1.0, max: 20000);
+            long[] cnt = { 10000, 10000 }, inc = { 0, 80000 }, ap = new long[2], ai = new long[2];
+            long minInc = 0;
+            for (int t = 0; t < 36000; t++)
+            {
+                c.Step(cnt, inc, ap, ai, null, out int ws);
+                for (int s = 0; s < 2; s++) { cnt[s] += ap[s]; inc[s] += ai[s]; minInc = Math.Min(minInc, inc[s]); }
+                if (t % 600 == 599) { cnt[0] += 300; cnt[1] += 300; inc[0] += 1200; inc[1] += 1200; }   // ships bring 4-point items
+            }
+            double r0 = (double)inc[0] / cnt[0], r1 = (double)inc[1] / cnt[1];
+            Check(minInc >= 0 && r0 >= 0 && r0 <= 4.0001 && r1 <= 8.0001 && r1 >= 4,
+                $"{m}: items leaving towers take each tower's own points: never below 0 (lowest {minInc}), the 0-point tower stays at or below 4 ({r0:0.00} an item), the 8-point one moves toward 4, never above 8 ({r1:0.00}); stocks {cnt[0]}/{cnt[1]}");
+        }
+        // output towers (belts bring 4-point items): points still arrive exactly in the measured ratio
+        {
+            var c = TwoTowers(FreezeModel.H, Mx, 1.0, max: 100000);
+            long[] cnt = { 500, 500 }, inc = { 0, 0 }, ap = new long[2], ai = new long[2];
+            long sum = 0, isum = 0;
+            for (int t = 0; t < 36000; t++) { c.Step(cnt, inc, ap, ai, null, out int ws); for (int s = 0; s < 2; s++) { cnt[s] += ap[s]; inc[s] += ai[s]; sum += ap[s]; isum += ai[s]; } }
+            Check(sum > 0 && Math.Abs(isum - 4 * sum) <= 2, $"H output towers: arriving items bring 4 points each ({isum} for {sum})");
+        }
+        // slow output (under one item a tick): before the fix the points' own carry put every point that came due on an
+        // item-less tick on the FIRST tower (seen: first 黄棒 supply tower at 6.6-7.8 points an item, the others 1.8-3.8)
+        foreach (var m in new[] { FreezeModel.H, FreezeModel.G })
+        {
+            var c = TwoTowers(m, Mx, 0.94, max: 100000);
+            long[] cnt = { 500, 500 }, inc = { 2000, 2000 }, ap = new long[2], ai = new long[2];
+            for (int t = 0; t < 36000; t++) { c.Step(cnt, inc, ap, ai, null, out int ws); for (int s = 0; s < 2; s++) { cnt[s] += ap[s]; inc[s] += ai[s]; } }
+            bool ok = true; for (int s = 0; s < 2; s++) if (cnt[s] <= 500 || Math.Abs(inc[s] - 4 * cnt[s]) > 4) ok = false;
+            Check(ok, $"{m} slow output pool: every tower's arriving items bring 4 points each (tower 0 {inc[0]} points / {cnt[0]} items, tower 1 {inc[1]} / {cnt[1]})");
+        }
+    }
+
+    // 1.0.1: pooled moves are counted for the statistics in the POOL's direction. Two belt-fed output towers; only tower 0
+    // was filled while measured (tower 1 joined by its port, own rate 0); tower 0 is full, so tower 1 gets everything.
+    static void PoolStatsDirection()
+    {
+        var ids = new List<int> { 1, 2 }; var vein = new List<bool> { false, false };
+        var l = SlotLayout.Build(ids, vein, new List<int[]> { new[] { Mx }, new[] { Mx } }, new List<int[]> { new[] { 1000 }, new[] { 100000 } });
+        l.SetPorts(new List<bool> { true, true }, new List<bool[]> { new[] { false }, new[] { false } });
+        var o = O(); o.WindowTicks = 3600; o.Model = FreezeModel.H; o.CatchUp = false; o.RegimeTicks = 1000000; o.SlackTicks = 600;
+        var c = new FreezeCore(l, o);
+        for (int w = 0; w < 3; w++) { var r = new WindowRecord(l); r.Count[0] = 1800; r.Inc[0] = 7200; r.Sample(0, 500); r.Sample(1, 500); r.Close(l); c.Recent.Add(r); }
+        c.Freeze(new int[1]);
+        long[] cnt = { 1000, 0 }, inc = { 4000, 0 }, ap = new long[2], ai = new long[2];
+        double gain = 0; long moved = 0;
+        for (int t = 0; t < 3600; t++)
+        {
+            c.Step(cnt, inc, ap, ai, null, out int ws);
+            for (int s = 0; s < 2; s++) { cnt[s] += ap[s]; inc[s] += ai[s]; moved += ap[s]; }
+            gain += c.GainE[0];
+        }
+        Check(c.PoolSlots.Length == 1 && moved == 1800 && cnt[1] == 1800 && Math.Abs(gain - moved) < 1e-6,
+            $"H: items a pool hands to a tower that joined by its port count as output ({gain:0} counted of {moved} moved, tower 1 holds {cnt[1]})");
+    }
+
+    // 1.0.1: a supply tower fed by a belt of 4-point items that ships of OTHER planets also emptied while it was measured
+    // (their loading lands outside the planet's transport window). Net: +1800 items, +12600 points (7 an item); arriving
+    // items must still get 4 each. Seen 2026-12-02: 奇异湮灭燃料棒 supply towers filled at 2.5 points an item while frozen.
+    static void ArrivalPoints()
+    {
+        foreach (var m in new[] { FreezeModel.H, FreezeModel.G, FreezeModel.E })
+        {
+            var l = SlotLayout.Build(new List<int> { 1, 2 }, new List<bool> { false, false }, new List<int[]> { new[] { Mx }, new[] { Mx } }, new List<int[]> { new[] { 100000 }, new[] { 100000 } });
+            var o = O(); o.WindowTicks = 3600; o.Model = m; o.CatchUp = false; o.RegimeTicks = 1000000; o.SlackTicks = 600;
+            var c = new FreezeCore(l, o);
+            for (int k = 0; k < 3; k++)
+            {
+                var w = new WindowRecord(l);
+                for (int s = 0; s < 2; s++) { w.Count[s] = 900; w.Inc[s] = 6300; w.InCount[s] = 1800; w.InInc[s] = 7200; w.Sample(s, 50000); }
+                w.Close(l); c.Recent.Add(w);
+            }
+            c.Freeze(new int[1]);
+            long[] cnt = { 50000, 50000 }, inc = { 0, 0 }, ap = new long[2], ai = new long[2];
+            long sum = 0, isum = 0;
+            for (int t = 0; t < 36000; t++) { c.Step(cnt, inc, ap, ai, null, out int ws); for (int s = 0; s < 2; s++) { cnt[s] += ap[s]; inc[s] += ai[s]; sum += ap[s]; isum += ai[s]; } }
+            Check(sum > 0 && Math.Abs(isum - 4 * sum) <= 2, $"{m}: items arriving at a tower that ships also emptied while measured get the arrival ratio 4 ({isum} points for {sum}), not the net 7");
+        }
     }
 
     // two stations with one slot of the same item each, measured at perTick / 2 each (inc 4 a item), frozen with model m
@@ -2174,7 +2266,7 @@ public static class Logic
         for (int sid = 1; sid <= 40; sid++)
         {
             var st = (StationComponent)FormatterServices.GetUninitializedObject(typeof(StationComponent));
-            st.id = sid; st.storage = new StationStore[6]; st.warperCount = 50;
+            st.id = sid; st.storage = new StationStore[6]; st.warperCount = 50; st.warperMaxCount = 1000;
             var it = new int[6]; var mx = new int[6];
             for (int k = 0; k < 6; k++) { it[k] = 1101 + (sid * 6 + k) % 30; mx[k] = 10000; st.storage[k] = new StationStore { itemId = it[k], count = 5000, max = 10000 }; }
             tr.stationPool[sid] = st; ids.Add(sid); vein.Add(false); items.Add(it); maxs.Add(mx);

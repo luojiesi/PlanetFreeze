@@ -142,6 +142,7 @@ namespace PlanetFreeze
     public sealed class WindowRecord
     {
         public long[] Count, Inc, Level;      // per slot: count / inc delta (non-transport), sum of the slot's stock
+        public long[] InCount, InInc;         // per slot: count / inc of the ticks whose count rose (what belts brought in)
         public long[] MinCount, MaxCount;     // per slot: lowest / highest stock sampled in the window
         public long[] FullTicks, EmptyTicks;  // per slot: ticks at / above max, at / below 0
         public long[] MaxEmptyRun;            // per slot: longest run of consecutive empty ticks (the run may start in an earlier window)
@@ -158,6 +159,7 @@ namespace PlanetFreeze
         public WindowRecord(SlotLayout l)
         {
             Count = new long[l.SlotCount]; Inc = new long[l.SlotCount]; Level = new long[l.SlotCount];
+            InCount = new long[l.SlotCount]; InInc = new long[l.SlotCount];
             MinCount = new long[l.SlotCount]; MaxCount = new long[l.SlotCount];
             FullTicks = new long[l.SlotCount]; EmptyTicks = new long[l.SlotCount]; MaxEmptyRun = new long[l.SlotCount];
             for (int s = 0; s < l.SlotCount; s++) { MinCount[s] = long.MaxValue; MaxCount[s] = long.MinValue; }
@@ -239,6 +241,10 @@ namespace PlanetFreeze
         // ---- frozen state
         public long Den;                            // K x W
         public long[] NumCount, NumInc, NumWarp, NumMineral;
+        /// <summary>Per slot: summed count / points of the measured ticks whose count rose, and the carry of the arrival points.
+        /// Arriving items get NumInInc / NumInCount points each when that differs from the net ratio (a slot that also lost
+        /// items while measured, e.g. to ships of other planets, whose net ratio is no ratio of anything: 2.5 seen for 4).</summary>
+        public long[] NumInCount, NumInInc, AccArr;
         public long[] AccCount, AccInc, AccWarp, AccMineral;
         public long[] Slack;
         public long[] EffNum;                       // averaged change of the slot (count + mineral) per Den ticks
@@ -478,6 +484,7 @@ namespace PlanetFreeze
             RegimeRun = new int[Layout.SlotCount];
             int n = Layout.SlotCount, m = Layout.StationCount;
             NumCount = new long[n]; NumInc = new long[n]; AccCount = new long[n]; AccInc = new long[n];
+            NumInCount = new long[n]; NumInInc = new long[n]; AccArr = new long[n];
             Slack = new long[n]; Class = new SlotClass[n]; MinSeen = new long[n]; MaxSeen = new long[n];
             NumWarp = new long[m]; NumMineral = new long[m]; AccWarp = new long[m]; AccMineral = new long[m];
             var level = new long[n];
@@ -487,6 +494,7 @@ namespace PlanetFreeze
             foreach (var r in Recent)
             {
                 for (int s = 0; s < n; s++) { NumCount[s] += r.Count[s]; NumInc[s] += r.Inc[s]; level[s] += r.Level[s]; }
+                if (r.InCount != null && r.InInc != null) for (int s = 0; s < n; s++) { NumInCount[s] += r.InCount[s]; NumInInc[s] += Math.Max(0, r.InInc[s]); }
                 for (int s = 0; s < m; s++) { NumWarp[s] += r.Warp[s]; NumMineral[s] += r.Mineral[s]; }
                 int len = Math.Min(statLen, r.StatLength);
                 for (int i = 1; i < len; i++) { NumProd[i] += r.Prod[i]; NumCons[i] += r.Cons[i]; }
@@ -547,6 +555,35 @@ namespace PlanetFreeze
             acc += num;
             long q = acc / den;
             acc -= q * den;
+            return q;
+        }
+
+        /// <summary>
+        /// Proliferator points that leave a slot with <paramref name="n"/> of its <paramref name="count"/> items, as the game's
+        /// StationStore take (StorageComponent.split_inc) gives them: each item its share of the slot's own points, the
+        /// remainder last. Items that leave a tower carry the tower's points, not the measured window's ratio: a pool ratio
+        /// applied to towers of unequal points drove a low tower below 0 (clamped: points made from nothing) while its twin
+        /// kept piling up (seen 2026-12-02: 奇异湮灭燃料棒 towers at 0 and at 30–39 points an item side by side).
+        /// </summary>
+        public static long TakeInc(long inc, long count, long n)
+        {
+            if (n <= 0 || count <= 0 || inc <= 0) return 0;
+            if (n >= count) return inc;
+            long each = inc / count, rest = inc - each * count;
+            long over = rest - (count - n);
+            return each * n + (over > 0 ? over : 0);
+        }
+
+        /// <summary>Slot s: arriving items take the arrival ratio (NumInInc / NumInCount), not the net one.</summary>
+        bool ArrivalRatio(int s) => NumInCount != null && NumInCount[s] > 0 && (NumInCount[s] != NumCount[s] || NumInInc[s] != NumInc[s]);
+
+        /// <summary>Points for <paramref name="a"/> arriving items at inInc / inCount each, exact over time through <paramref name="acc"/>.</summary>
+        public static long Arrive(ref long acc, long a, long inCount, long inInc)
+        {
+            if (a <= 0 || inCount <= 0) return 0;
+            acc += a * inInc;
+            long q = acc / inCount;
+            acc -= q * inCount;
             return q;
         }
 
@@ -910,7 +947,7 @@ namespace PlanetFreeze
             WakeReason? wake = null;
             ComputeThrottle(count, slots == null ? null : ActiveSlots);
             bool pooled = Pooled;
-            if (pooled) { PoolOverFlags(); StepPools(count, applied, appliedInc, ref wake, ref wakeSlot); }
+            if (pooled) { PoolOverFlags(); StepPools(count, inc, applied, appliedInc, ref wake, ref wakeSlot); }
             long denQ = Den * Q;
             int ns = slots?.Length ?? Layout.SlotCount;
             for (int x = 0; x < ns; x++)
@@ -938,8 +975,23 @@ namespace PlanetFreeze
                 long a = due;
                 if (due > 0) a = Math.Min(due, Math.Max(0, Layout.Max[s] - count[s]));
                 else if (due < 0) a = Math.Max(due, -Math.Max(0, count[s]));
-                long ia = due != 0 ? incDue * a / due : incDue;
-                if (Banked) { Bank[s] = due - a; IncBank[s] = incDue - ia; }
+                long ia;
+                if (a < 0 || (a == 0 && NumCount[s] < 0))
+                {   // items leave: they take the slot's own points (TakeInc); nothing owed in points
+                    ia = -TakeInc(inc[s], count[s], -a);
+                    if (Banked) { Bank[s] = due - a; IncBank[s] = 0; }
+                }
+                else if (ArrivalRatio(s))
+                {   // items arrive at a slot that also lost items while measured: the arrival ratio
+                    ia = Arrive(ref AccArr[s], a, NumInCount[s], NumInInc[s]);
+                    if (Banked) { Bank[s] = due - a; IncBank[s] = 0; }
+                }
+                else
+                {   // items arrive: points in the measured ratio, exact over the frozen period
+                    ia = due != 0 ? incDue * a / due : incDue;
+                    if (ia < -inc[s]) ia = -Math.Max(0, inc[s]);   // points without items: never below 0 (the clamp would make them)
+                    if (Banked) { Bank[s] = due - a; IncBank[s] = incDue - ia; }
+                }
                 applied[s] = a; appliedInc[s] = ia;
                 RecordApplied(s, a);
                 var r = CheckSlot(s, count[s] + a, a);
@@ -956,13 +1008,17 @@ namespace PlanetFreeze
         }
 
         /// <summary>FrozenEnd: slot <paramref name="s"/> really moved <paramref name="applied"/> this tick (banks included).</summary>
-        public void RecordApplied(int s, long applied)
+        /// <paramref name="dir"/>: 1 = moved as output, -1 = as input, 0 = by the slot's own measured sign. Pools pass their
+        /// direction (1.0.1): a member that joined by its ports (own rate 0) or a slot in both pools was counted by its
+        /// own sign, so with one tower full (statistics then follow what moved) the output read too low.
+        public void RecordApplied(int s, long applied, int dir = 0)
         {
-            if (EffNum[s] > 0) { gainTick[ItemIdx[s]] += applied; return; }
-            if (EffNum[s] >= 0) return;
             int it = ItemIdx[s];
+            if (dir == 0) dir = EffNum[s] > 0 ? 1 : EffNum[s] < 0 ? -1 : 0;
+            if (dir > 0) { gainTick[it] += applied; return; }
+            if (dir == 0) return;
             takenTick[it] += -applied;
-            wantTick[it] += wantSlot[s] * -(double)EffNum[s] / Den;
+            if (EffNum[s] < 0) wantTick[it] += wantSlot[s] * -(double)EffNum[s] / Den;
         }
 
         /// <summary>FrozenEnd, after all slots: the availability EMAs.</summary>

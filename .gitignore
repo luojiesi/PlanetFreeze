@@ -4,3 +4,4 @@ obj/
 .vs/
 # reference-only copies of other mods' assemblies (made locally with NStrip, not redistributed)
 reference/*.dll
+publish/build/
