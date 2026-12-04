@@ -24,7 +24,7 @@ namespace PlanetFreeze
         // Planet Freeze (整星冻结): based on starfi5h's SampleAndHoldSim 0.7.7 (MIT); own GUID, assembly name and config file.
     // Whole-planet freezing added; the upstream frame-skipping (UpdatePeriod) is still there.
         public const string NAME = "Planet Freeze";
-        public const string VERSION = "1.1.0";
+        public const string VERSION = "1.2.0";
         public static Plugin instance;
         Harmony harmony;
 
@@ -62,7 +62,7 @@ namespace PlanetFreeze
             if (!EnableRelayLanding.Value) Log.Info("Disable Dark Fog relay landing");
 
             // PlanetFreeze fork
-            FreezeModeEntry = Config.Bind("Freeze", "FreezeMode", FreezeMode.Auto, "Off = upstream SampleAndHoldSim behaviour. Listed = only the planets in FreezePlanets. Auto = every remote factory without EM-rail ejector, vertical launching silo or ray receiver (gas giants never).");
+            FreezeModeEntry = Config.Bind("Freeze", "FreezeMode", FreezeMode.Auto, "Off = upstream SampleAndHoldSim behaviour. Listed = only the planets in FreezePlanets. Auto = every remote factory without EM-rail ejector, vertical launching silo (unless FreezeLaunchers) or ray receiver (unless FreezeRayReceivers); gas giants never.");
             FreezePlanets = Config.Bind("Freeze", "FreezePlanets", "", "Comma list of planet ids that may be frozen (FreezeMode = Listed).");
             FreezeWindowTicks = Config.Bind("Freeze", "FreezeWindowTicks", 3600, "Ticks per measuring window.");
             FreezeStableWindows = Config.Bind("Freeze", "FreezeStableWindows", 3, "Number of consecutive windows that must agree before a factory freezes (also the averaging length).");
@@ -79,6 +79,7 @@ namespace PlanetFreeze
             FreezeThrottleAvgWake = Config.Bind("Freeze", "FreezeThrottleAvgWake", 2f, "Frozen: average activity loss 1 - (1-b)(1-s) since the freeze above this (after one full window) wakes the factory (2 = never).");
             FreezeQuickRefreeze = Config.Bind("Freeze", "FreezeQuickRefreeze", true, "After a Tech / MaxTicks / Config wake: refreeze after ONE window if it agrees with the frozen rates (hash exempt for Tech).");
             FreezeRayReceivers = Config.Bind("Freeze", "FreezeRayReceivers", false, "Factories with ray receivers may freeze (their averaged Dyson energy request is replayed; wake on sphere response / generation change or receiver tech).");
+            FreezeLaunchers = Config.Bind("Freeze", "FreezeLaunchers", false, "Factories with EM-rail ejectors / vertical launching silos may freeze: their measured launches (sails per swarm orbit, rockets) go straight into the swarm / sphere every tick (no bullet / rocket flight); wake when the swarm orbits, the sphere's layers or the ejectors' orbit settings change, or the sphere has nothing left to build. 有电磁弹射器 / 垂直发射井的星也可以冻结。");
             FreezeDysonTol = Config.Bind("Freeze", "FreezeDysonTol", 0.05f, "Frozen receivers: relative change of the sphere's response ratio (or, below 1, its generation) that wakes the factory.");
             FreezeCriticalMinShare = Config.Bind("Freeze", "FreezeCriticalMinShare", 0f, "Frozen: an input item below this share of the planet's input flow does not limit the planet when it runs short (0 = every input counts).");
             FreezeModelEntry = Config.Bind("Freeze", "FreezeDebugModel3", "H", "Debug: model of frozen factories. H (default since 0.9.2: per-item pools, each slot first moves its own measured share, the pool covers a dry / full slot). G (0.9.0 default: per-item pools over the towers a belt can feed / take from, split by stock / room). E (0.8.0 default: per slot, no throttle; banks, clamps, Bank wake), for comparison. F = E plus a slow activity factor driven by persistent bank overflow (FreezeAdapt*; rejected by shadow run 2). G = E with per-item pooling: one averaged flow per item for its output slots and one for its input slots, handed out by free room / stock (candidate). A..D are the throttle models kept for the shadow tool only (shadow validation showed each of them worse than E). Renamed from FreezeModel in 0.8.0 so an old B setting is not carried over.");
@@ -120,7 +121,7 @@ namespace PlanetFreeze
         public ConfigEntry<int> FreezeWindowTicks, FreezeStableWindows, FreezeAbsTol, FreezeSlackTicks, FreezeMaxTicks, FreezeRegimeTicks, FreezeGrowAfter, FreezeMaxWindowMult;
         public ConfigEntry<float> FreezeLowFlowPerMin, FreezeThrottleWake, FreezeThrottleAvgWake;
         public ConfigEntry<int> FreezeUnstableAfter, FreezeUnstableN;
-        public ConfigEntry<bool> FreezeQuickRefreeze, FreezeRayReceivers, FreezeStateIgnoreTick;
+        public ConfigEntry<bool> FreezeQuickRefreeze, FreezeRayReceivers, FreezeStateIgnoreTick, FreezeLaunchers;
         public ConfigEntry<float> FreezeDysonTol, FreezeCriticalMinShare;
         public ConfigEntry<string> FreezeStateFileEntry;
         public ConfigEntry<bool> FreezeSlowPathEntry, FreezeCatchUp, FreezeShadowEntry, FreezeDysonLogEntry;
@@ -154,6 +155,7 @@ namespace PlanetFreeze
                 UnstableN = FreezeUnstableN.Value,
                 QuickRefreeze = FreezeQuickRefreeze.Value,
                 RayReceivers = FreezeRayReceivers.Value,
+                Launchers = FreezeLaunchers?.Value ?? false,
                 DysonTol = FreezeDysonTol.Value,
                 CriticalMinShare = FreezeCriticalMinShare.Value,
                 Model = Enum.TryParse((FreezeModelEntry?.Value ?? "H").Trim().ToUpperInvariant(), out FreezeModel fm) ? fm : FreezeModel.H,
@@ -195,6 +197,7 @@ namespace PlanetFreeze
             FreezeUnstableN.Value = o.UnstableN;
             FreezeQuickRefreeze.Value = o.QuickRefreeze;
             FreezeRayReceivers.Value = o.RayReceivers;
+            if (FreezeLaunchers != null) FreezeLaunchers.Value = o.Launchers;
             FreezeDysonTol.Value = (float)o.DysonTol;
             FreezeCriticalMinShare.Value = (float)o.CriticalMinShare;
             if (FreezeModelEntry != null) FreezeModelEntry.Value = o.Model.ToString();

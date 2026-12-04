@@ -21,7 +21,7 @@ namespace PlanetFreeze
     public static class FreezeState
     {
         public const int Magic = 0x535A4650;   // "PFZS"
-        public const int Version = 9;
+        public const int Version = 10;   // 10 (1.2.0): launcher state (FactoryManager.WriteState, core IOVersion 10)
         public const int KeepFiles = 20;
 
         /// <summary>Config FreezeStateFile: write / read exactly this file (debug).</summary>

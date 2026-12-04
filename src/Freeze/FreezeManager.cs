@@ -29,6 +29,12 @@ namespace PlanetFreeze
         public List<KeyValuePair<int, double>> TopItemsPerMinute = new List<KeyValuePair<int, double>>();
         public long FrozenHashPerMinute;
         public bool MatrixLimited, HasReceivers;
+        /// <summary>1.2.0: EM-rail ejectors / vertical launching silos on the planet.</summary>
+        public bool HasEjectors, HasSilos;
+        /// <summary>1.2.0: frozen = the replayed launch rates (sails per orbit, rockets a minute); measuring = the finished windows' launches a minute.</summary>
+        public string Launches = "";
+        /// <summary>1.2.0: sails / rockets the frozen replay launched for this planet since the game started.</summary>
+        public long SailsReplayed, RocketsReplayed;
         /// <summary>Why the factory is simulated now (empty when frozen).</summary>
         public string ActiveReason = "";
         public string BlockedPools = "";   // pools blocked, not waking (model G)
@@ -371,7 +377,8 @@ namespace PlanetFreeze
                 case "balancereltol": o.BalanceRelTol = value; break;
                 case "balanceabspermin": o.BalanceAbsPerMin = value; break;
                 case "balancegate": o.BalanceGate = value != 0; break;
-                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, TrendTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate)");
+                case "launchers": o.Launchers = value != 0; break;
+                default: throw new ArgumentException("unknown option " + name + " (WindowTicks, StableWindows, AbsTol, RelTol, PlanetRelTol, TrendTol, SlackTicks, MaxTicks, RegimeTicks, GrowAfter, MaxWindowMult, LowFlowPerMin, ThrottleWake, ThrottleAvgWake, UnstableAfter, UnstableN, QuickRefreeze, RayReceivers, Launchers, DysonTol, CriticalMinShare, CatchUp, DSigma, BalanceRelTol, BalanceAbsPerMin, BalanceGate)");
             }
             Configure(Mode, PlanetsText, o);
             SyncConfig();
@@ -385,7 +392,7 @@ namespace PlanetFreeze
             $"FreezeMode={Mode} FreezePlanets=[{PlanetsText}] WindowTicks={Options.WindowTicks} StableWindows={Options.StableWindows} " +
             $"AbsTol={Options.AbsTol} RelTol={Options.RelTol.ToString(CultureInfo.InvariantCulture)} PlanetRelTol={Options.PlanetRelTol.ToString(CultureInfo.InvariantCulture)} TrendTol={Options.TrendTol.ToString(CultureInfo.InvariantCulture)} SlackTicks={Options.SlackTicks} MaxTicks={Options.MaxTicks} " +
             $"RegimeTicks={Options.RegimeTicks} GrowAfter={Options.GrowAfter} MaxWindowMult={Options.MaxWindowMult} LowFlowPerMin={Options.LowFlowPerMin.ToString(CultureInfo.InvariantCulture)} " +
-            $"ThrottleWake={Options.ThrottleWake.ToString(CultureInfo.InvariantCulture)} ThrottleAvgWake={Options.ThrottleAvgWake.ToString(CultureInfo.InvariantCulture)} UnstableAfter={Options.UnstableAfter} UnstableN={Options.UnstableN} QuickRefreeze={Options.QuickRefreeze} RayReceivers={Options.RayReceivers} DysonTol={Options.DysonTol.ToString(CultureInfo.InvariantCulture)} CriticalMinShare={Options.CriticalMinShare.ToString(CultureInfo.InvariantCulture)} " +
+            $"ThrottleWake={Options.ThrottleWake.ToString(CultureInfo.InvariantCulture)} ThrottleAvgWake={Options.ThrottleAvgWake.ToString(CultureInfo.InvariantCulture)} UnstableAfter={Options.UnstableAfter} UnstableN={Options.UnstableN} QuickRefreeze={Options.QuickRefreeze} RayReceivers={Options.RayReceivers} Launchers={Options.Launchers} DysonTol={Options.DysonTol.ToString(CultureInfo.InvariantCulture)} CriticalMinShare={Options.CriticalMinShare.ToString(CultureInfo.InvariantCulture)} " +
             $"FreezeModel={Options.Model} CatchUp={Options.CatchUp} DSigma={Options.DSigma.ToString(CultureInfo.InvariantCulture)} " +
             $"AdaptStep={Options.AdaptStep.ToString(CultureInfo.InvariantCulture)} AdaptTicks={Options.AdaptTicks} AdaptMax={Options.AdaptMax.ToString(CultureInfo.InvariantCulture)} AdaptWakeLow={Options.AdaptWakeLow.ToString(CultureInfo.InvariantCulture)} " +
             $"BalanceRelTol={Options.BalanceRelTol.ToString(CultureInfo.InvariantCulture)} BalanceAbsPerMin={Options.BalanceAbsPerMin.ToString(CultureInfo.InvariantCulture)} BalanceGate={Options.BalanceGate} MineEveryTicks={MineEveryTicks} Shadow={Shadow}";
@@ -442,6 +449,7 @@ namespace PlanetFreeze
                     Freezes = m.Freezes, MeasureRestarts = m.MeasureRestarts, QuickFreezes = m.QuickFreezes,
                     QuickTried = m.QuickTried, QuickFailed = m.QuickFailed, LastQuickFail = m.LastQuickFail,
                     HasReceivers = m.HasReceivers, RestoredFromFile = m.RestoredFromFile,
+                    HasEjectors = m.HasEjectors, HasSilos = m.HasSilos, SailsReplayed = m.SailsReplayed, RocketsReplayed = m.RocketsReplayed,
                     LastWake = m.LastWake,
                     EntityCount = SafeEntities(f),
                     InserterCount = SafeInserters(f),
@@ -467,6 +475,8 @@ namespace PlanetFreeze
                     if (m.Mode == FactoryMode.Frozen) { info.ThrottleB = core.CurB; info.ThrottleS = core.CurS; info.ThrottleAvgLoss = core.AverageLoss; info.ThrottleFlows = core.FlowText(); info.ThrottleTop = core.ThrottleCause(); }
                     info.SlowPeriod = m.SlowPeriod; info.UnstableFails = m.UnstableFails;
                     if (m.Mode == FactoryMode.Measuring) foreach (var p in core.LastWorst.ToArray()) info.WorstItems.Add(p.ToString());
+                    if (m.Mode == FactoryMode.Frozen) info.Launches = core.LaunchText();
+                    else if (m.Mode == FactoryMode.Measuring) info.Launches = FreezeCore.WindowLaunchText(core.Recent.ToArray(), (long)core.Recent.Count * core.Window);
                     if (m.Mode == FactoryMode.Frozen)
                     {
                         info.TopItemsPerMinute = core.TopItemsPerMinute(topItems);
@@ -828,6 +838,32 @@ namespace PlanetFreeze
             var list = MainManager.Factories;
             for (int i = 0; i < list.Count; i++) if (list[i].Mode == FactoryMode.Frozen && !list[i].IsActive) list[i].AddFrozenDysonRequest();
         }
+
+        /// <summary>
+        /// 1.2.0: frozen launcher factories hand out their averaged sails / rockets (OnFactoryFrameBegin, main thread, after
+        /// SetFactories). A replay that throws disables launcher freezing for the session (they wake, Config) and logs once.
+        /// </summary>
+        public static void AddFrozenLaunches()
+        {
+            var list = MainManager.Factories;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var m = list[i];
+                if (m.Mode != FactoryMode.Frozen || m.IsActive || m.Core == null || !m.Core.HasLaunches) continue;
+                try { m.FrozenLaunch(); }
+                catch (Exception e)
+                {
+                    if (LaunchHooks.ReplayBroken == null) Log.Error("PlanetFreeze: launch replay failed, launcher factories are no longer frozen this session: " + e);
+                    LaunchHooks.ReplayBroken = e.GetType().Name + ": " + e.Message;
+                    Interlocked.Increment(ref configSerial);   // every factory re-checks its candidacy (launchers drop out)
+                    return;
+                }
+            }
+        }
+
+        /// <summary>Galaxy totals the frozen launch replay put into swarms / spheres since the game started.</summary>
+        public static long ReplayedSails => LaunchHooks.ReplayedSails;
+        public static long ReplayedRockets => LaunchHooks.ReplayedRockets;
 
         /// <summary>Debug: write the state file now (current tick or FreezeStateFile). Returns what happened.</summary>
         public static string WriteStateNow()

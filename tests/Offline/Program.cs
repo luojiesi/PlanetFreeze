@@ -116,6 +116,7 @@ public static class Parent
         Check(forkPm.Output.Contains("CHECK ok PlanetMiner postfix on GameTickLabResearchMode after the fork's patches")
               && forkPm.Output.Contains("CHECK ok Compatibility.PlanetMiner.Init skips the 3.1.1 patch for the fork (no error)")
               && forkPm.Output.Contains("CHECK ok MinerPatch.MineFrozenFactory found"), "fork + PlanetMiner fork: PlanetMiner's postfix in place, the fork's old 3.1.1 compat patch skipped cleanly, MineFrozenFactory entry present");
+        Check(fork.Output.Contains("CHECK ok launch hooks") && forkPm.Output.Contains("CHECK ok launch hooks"), "1.2.0: the ejector / silo transpilers call LaunchHooks on the real game assembly (FreezeLaunchers can measure launches)");
         Check(!fork.Output.Contains("CHECK FAIL") && !forkPm.Output.Contains("CHECK FAIL") && !up.Output.Contains("CHECK FAIL"), "no CHECK FAIL in the patch children");
 
         Console.WriteLine(fail == 0 ? $"\nALL PASSED ({pass} checks)" : $"\n{fail} FAILED, {pass} passed");
@@ -214,6 +215,13 @@ public static class PatchMode
                     Console.WriteLine($"PATCH {key} => {res}");
                 }
             }
+        }
+
+        Type hooks = a.GetType(ns + ".LaunchHooks", false);
+        if (hooks != null)
+        {   // 1.2.0: the ejector / silo transpilers found their AddBullet / AddDysonRocket call sites (else FreezeLaunchers never freezes such planets)
+            bool ej = (bool)hooks.GetField("EjectorHooked").GetValue(null), si = (bool)hooks.GetField("SiloHooked").GetValue(null);
+            Console.WriteLine("CHECK " + (ej && si ? "ok" : "FAIL") + $" launch hooks in place on the real assembly (ejector {ej}, silo {si})");
         }
 
         if (pmAsm != null)

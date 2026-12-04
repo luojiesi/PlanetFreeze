@@ -133,8 +133,10 @@ namespace PlanetFreeze
                     else if (Core.MeasuredHash > 0 && !MatrixLimited && FreezeManager.ResearchSig != researchSigAtFreeze) { r = WakeReason.Tech; note = "research speed changed (labs speed-limited)"; }
                     else if (miningSensitive && FreezeManager.MiningSig != miningSigAtFreeze) { r = WakeReason.Tech; note = "mining speed / cost changed"; }
                     else if (HasReceivers && FreezeManager.ReceiverSig != receiverSigAtFreeze) { r = WakeReason.Tech; note = "ray receiver tech (solar energy loss / ion layer) changed"; }
+                    // 1.2.0: launchers: the star's swarm orbits / sphere layers changed, or the sphere has something to build again
+                    else if (sigDue && LauncherChanged(out string lnote)) { r = WakeReason.Dyson; note = lnote; }
                     else if (time - ModeSince >= MaxTicksDeadline(Core.Opt.MaxTicks)) r = WakeReason.MaxTicks;
-                    else if (sigDue && SignatureChanged()) { r = WakeReason.Layout; note = "entity / prebuild / station signature changed"; }
+                    else if (sigDue && SignatureChanged()) { r = WakeReason.Layout; note = lastSigEjectors ? "ejector orbit setting changed" : "entity / prebuild / station signature changed"; }
                     if (r.HasValue)
                     {
                         var d = pending >= 0 && !configChanged ? PendingDetail : null;
@@ -216,28 +218,50 @@ namespace PlanetFreeze
             if (factory.planet.type == EPlanetType.Gas) { NotCandidateReason = "gas giant"; return false; } // orbital collectors register statistics in the transport step
             if (FreezeManager.Mode == FreezeMode.Listed && !FreezeManager.Planets.Contains(factory.planetId)) { NotCandidateReason = "not in FreezePlanets"; return false; }
             if (buildingsEntity == int.MinValue || (recheckBuildings && factory.entityCount != buildingsEntity)) RecheckBuildings();
-            if (hasExcludedBuildings) { lastFailBuildings = true; NotCandidateReason = HasReceivers && !FreezeManager.Options.RayReceivers ? "ray receivers (FreezeRayReceivers off) or ejector / silo" : "EM-rail ejector / vertical launching silo"; return false; }
+            if (hasExcludedBuildings)
+            {
+                lastFailBuildings = true;
+                NotCandidateReason = launcherBlock ?? (HasReceivers && !FreezeManager.Options.RayReceivers ? "ray receivers (FreezeRayReceivers off) or ejector / silo" : "EM-rail ejector / vertical launching silo");
+                return false;
+            }
             return true;
         }
 
-        /// <summary>EM-rail ejectors, vertical launching silos and ray receivers keep a factory Normal (prototype).</summary>
+        /// <summary>EM-rail ejectors, vertical launching silos (unless FreezeLaunchers) and ray receivers (unless FreezeRayReceivers) keep a factory Normal.</summary>
         void RecheckBuildings()
         {
             buildingsEntity = factory.entityCount;
-            hasExcludedBuildings = HasExcludedBuildings(factory, FreezeManager.Options.RayReceivers, out HasReceivers);
+            var o = FreezeManager.Options;
+            hasExcludedBuildings = HasExcludedBuildings(factory, o.RayReceivers, o.Launchers, out HasReceivers, out HasEjectors, out HasSilos);
+            launcherBlock = null;
+            if (hasExcludedBuildings && o.Launchers && (HasEjectors || HasSilos))
+            {
+                if (LaunchHooks.ReplayBroken != null) launcherBlock = "launch replay failed: " + LaunchHooks.ReplayBroken;
+                else if (HasEjectors && !LaunchHooks.EjectorHooked) launcherBlock = "EM-rail ejector: launch hook not installed (another mod changes EjectorComponent.InternalUpdate)";
+                else if (HasSilos && !LaunchHooks.SiloHooked) launcherBlock = "vertical launching silo: launch hook not installed";
+            }
         }
 
         public static bool HasExcludedBuildings(PlanetFactory f) => HasExcludedBuildings(f, false, out _);
 
         /// <summary>EM-rail ejectors and silos always exclude; ray receivers unless <paramref name="allowReceivers"/>.</summary>
-        public static bool HasExcludedBuildings(PlanetFactory f, bool allowReceivers, out bool hasReceivers)
+        public static bool HasExcludedBuildings(PlanetFactory f, bool allowReceivers, out bool hasReceivers) => HasExcludedBuildings(f, allowReceivers, false, out hasReceivers, out _, out _);
+
+        /// <summary>
+        /// 1.2.0: ejectors / silos exclude unless <paramref name="allowLaunchers"/> and their launch hook is in place (and the
+        /// replay never failed). An excluding launcher returns before the receivers are looked at (as before: hasReceivers false).
+        /// </summary>
+        public static bool HasExcludedBuildings(PlanetFactory f, bool allowReceivers, bool allowLaunchers, out bool hasReceivers, out bool hasEjectors, out bool hasSilos)
         {
-            hasReceivers = false;
+            hasReceivers = false; hasEjectors = false; hasSilos = false;
             var fs = f.factorySystem;
             if (fs != null)
             {
-                for (int i = 1; i < fs.ejectorCursor; i++) if (fs.ejectorPool[i].id == i) return true;
-                for (int i = 1; i < fs.siloCursor; i++) if (fs.siloPool[i].id == i) return true;
+                for (int i = 1; i < fs.ejectorCursor; i++) if (fs.ejectorPool[i].id == i) { hasEjectors = true; break; }
+                for (int i = 1; i < fs.siloCursor; i++) if (fs.siloPool[i].id == i) { hasSilos = true; break; }
+                bool launchersOk = allowLaunchers && LaunchHooks.ReplayBroken == null;
+                if (hasEjectors && !(launchersOk && LaunchHooks.EjectorHooked)) return true;
+                if (hasSilos && !(launchersOk && LaunchHooks.SiloHooked)) return true;
             }
             var ps = f.powerSystem;
             if (ps != null && ps.genPool != null)
@@ -335,6 +359,8 @@ namespace PlanetFreeze
             Core.WriteFrozen(w);
             w.Write(BankRefreezeRun.Count);
             foreach (var kv in BankRefreezeRun) { w.Write(kv.Key); w.Write(kv.Value); }
+            // 1.2.0 (state version 10): launchers
+            w.Write(HasEjectors); w.Write(HasSilos); w.Write(sigEjectors); w.Write(orbitSigAtFreeze); w.Write(layerSigAtFreeze); w.Write(targetsAtFreeze); w.Write(rocketIndex);
         }
 
         /// <summary>Restores a frozen state written by <see cref="WriteState"/> if everything it was frozen under still holds.</summary>
@@ -358,6 +384,7 @@ namespace PlanetFreeze
                 if (nb < 0 || nb > 10000) throw new System.IO.InvalidDataException("bank refreeze runs");
                 var runs = new Dictionary<long, int>();
                 for (int i = 0; i < nb; i++) { long k = r.ReadInt64(); runs[k] = r.ReadInt32(); }
+                bool hasEj = r.ReadBoolean(), hasSi = r.ReadBoolean(); long sigEj = r.ReadInt64(), orbSig = r.ReadInt64(), laySig = r.ReadInt64(); bool targets = r.ReadBoolean(); int rIdx = r.ReadInt32();
                 if (planetId != factory.planetId) { why = "other planet"; return false; }
                 if (factory.entityCount != ent || factory.prebuildCount != pre) { why = $"entities {factory.entityCount}/{ent}, prebuilds {factory.prebuildCount}/{pre}"; return false; }
                 if (StationSignature(factory.transport) != st) { why = "station signature"; return false; }
@@ -371,6 +398,15 @@ namespace PlanetFreeze
                 bool isLocal = GameMain.localPlanet?.factory == factory;
                 if (!IsCandidate(isLocal, true)) { why = "not a candidate"; return false; }
                 if (hasRec != HasReceivers) { why = "receivers"; return false; }
+                if (hasEj != HasEjectors || hasSi != HasSilos) { why = "ejectors / silos"; return false; }
+                if (LauncherFactory)
+                {   // the swarm / sphere / ejector settings it was frozen under (a change would have woken it)
+                    var sph = SafeSphere();
+                    if (HasEjectors && EjectorSignature(factory) != sigEj) { why = "ejector orbit settings"; return false; }
+                    if (HasEjectors && OrbitSignature(sph?.swarm) != orbSig) { why = "swarm orbits"; return false; }
+                    if (HasSilos && LayerSignature(sph) != laySig) { why = "sphere layers"; return false; }
+                    if (HasSilos && core.NumRockets == 0 && !targets && HasRocketTarget(sph)) { why = "sphere has something to build again"; return false; }
+                }
                 // 0.9.3: a low-flow freeze written by 0.9.2 may be a one-way transient replayed as a flow: restore it only
                 // if its windows are steady (the same balance test the low-flow rule now needs); others: diagnostic only
                 core.MinedItems = minedSeen;
@@ -385,6 +421,7 @@ namespace PlanetFreeze
                 BankRefreezeRun.Clear(); foreach (var kv in runs) BankRefreezeRun[kv.Key] = kv.Value;
                 Core.BlockedPoolKeys = BlockedPools();
                 TakeSignature();
+                orbitSigAtFreeze = orbSig; layerSigAtFreeze = laySig; targetsAtFreeze = targets; rocketIndex = rIdx;
                 configSerialSeen = FreezeManager.ConfigSerial;
                 PendingWake = -1; PendingFreeze = false; PendingRestart = false; PendingDetail = null;
                 EnsureStationDataPoolSize(factory.transport.stationCursor);
@@ -412,6 +449,7 @@ namespace PlanetFreeze
             PendingRestart = false;
             PendingWake = -1;
             FreezeManager.TakeMined(factory.index, null);   // forget what PlanetMiner mined before this window
+            ResetLaunchCounters();                          // 1.2.0: launches before this window
             // 1.1.0: UnstableAfter = 0 -> every measurement runs 1 tick in N from its first window (user 2026-12-03:
             // "测量的这个阶段最好也变成平均数"); the measured rates are the sample-and-hold replay's, as with slow measuring
             if (Core.Opt.UnstableAfter == 0 && SlowPeriod <= 1 && SlowPeriodSetting(Core.Opt) > 1) SlowPeriod = SlowPeriodSetting(Core.Opt);
@@ -466,6 +504,8 @@ namespace PlanetFreeze
             researchSigAtFreeze = FreezeManager.ResearchSig;
             miningSigAtFreeze = FreezeManager.MiningSig;
             miningSensitive = IsMiningSensitive(factory);
+            TakeLauncherFreezeState();   // 1.2.0
+            if (Core.HasLaunches) Log.Info($"PlanetFreeze: {factory.planetId} frozen with launches: {Core.LaunchText()}");
             PendingWake = -1;
             PendingDetail = null;
         }
@@ -508,6 +548,7 @@ namespace PlanetFreeze
             ClearStationDeltas(); // nothing stale may be replayed if the factory goes back to upstream's idle replay
             var old = Core;
             bool wasFrozen = (Mode == FactoryMode.Frozen || Mode == FactoryMode.Shadow) && old?.NumCount != null;
+            if (wasFrozen && old.HasLaunches) Log.Info($"PlanetFreeze: {factory.planetId} (launches) woke: {detail}; replayed so far sails {SailsReplayed}, rockets {RocketsReplayed}");   // 1.2.0
             bankWakePool = reason == WakeReason.Bank ? pendingBankPool : -1;
             pendingBankPool = -1;
             if (reason != WakeReason.Bank) BankRefreezeRun.Clear();   // anything else changed: blocked pools get a new chance
@@ -584,11 +625,17 @@ namespace PlanetFreeze
             sigEntity = factory.entityCount;
             sigPrebuild = factory.prebuildCount;
             sigStations = StationSignature(factory.transport);
+            sigEjectors = HasEjectors && LauncherFactory ? EjectorSignature(factory) : 0;   // 1.2.0: ejector orbit settings are no layout event
         }
+
+        bool lastSigEjectors;
 
         bool SignatureChanged()
         {
-            return factory.entityCount != sigEntity || factory.prebuildCount != sigPrebuild || StationSignature(factory.transport) != sigStations;
+            lastSigEjectors = false;
+            if (factory.entityCount != sigEntity || factory.prebuildCount != sigPrebuild || StationSignature(factory.transport) != sigStations) return true;
+            if (HasEjectors && LauncherFactory && EjectorSignature(factory) != sigEjectors) { lastSigEjectors = true; return true; }
+            return false;
         }
 
         void ClearStationDeltas()
@@ -701,6 +748,7 @@ namespace PlanetFreeze
                 var sph = SafeSphere();
                 if (SphereNow(sph, out double rc, out double rg)) { cur.DysonCoefSum += rc; cur.DysonGenSum += rg; cur.DysonSamples++; }
             }
+            TakeLaunches(cur);   // 1.2.0: what the ejectors / silos launched this tick (hooks; on idle ticks DysonIdleTick's replay)
             bool closing = core.TickInWindow == core.Window - 1;
             bool armed = core.QuickRef != null;
             bool ended = core.EndTick();

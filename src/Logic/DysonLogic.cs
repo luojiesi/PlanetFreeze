@@ -59,10 +59,12 @@ namespace PlanetFreeze
                     idleCount++;
                     foreach (var data in dysonList)
                     {
+                        // PlanetFreeze 1.2.0: slow measuring counts what the idle tick launches (CountSail / CountRocket: Measuring only)
                         if (data.TargetId < 0)
-                            Dyson_Patch.AddBullet(factory.dysonSphere.swarm, in data);
-                        else
-                            Dyson_Patch.AddRocket(factory.dysonSphere, in data, idleCount);
+                        {
+                            if (Dyson_Patch.AddBullet(factory.dysonSphere.swarm, in data)) CountSail(-data.TargetId);
+                        }
+                        else if (Dyson_Patch.AddRocket(factory.dysonSphere, in data, idleCount)) CountRocket();
                     }
                 }
             }
@@ -97,6 +99,8 @@ namespace PlanetFreeze
                     return instructions;
                 }
 
+                // PlanetFreeze 1.2.0: LaunchHooks.OnEjectorFired = upstream's record for the idle replay, plus the launch count
+                // of a Measuring factory (the orbit the bullet flies to: runtimeOrbitId, the AddBullet argument)
                 matcher.Advance(1)
                     .InsertAndAdvance(
                         new CodeInstruction(OpCodes.Ldarg_0),
@@ -104,14 +108,11 @@ namespace PlanetFreeze
                         loadInstruction,
                         new CodeInstruction(OpCodes.Ldarg_0),
                         new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(typeof(EjectorComponent), nameof(EjectorComponent.orbitId))),
-                        HarmonyLib.Transpilers.EmitDelegate<Action<int, Vector3, int>>((planetId, localPos, orbitId) =>
-                        {
-                            if (MainManager.Planets.TryGetValue(planetId, out var factoryData) && factoryData.IsNextIdle)
-                            {
-                                factoryData.AddDysonData(planetId, -orbitId, localPos);
-                            }
-                        })
+                        new CodeInstruction(OpCodes.Ldarg_0),
+                        new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(typeof(EjectorComponent), nameof(EjectorComponent.runtimeOrbitId))),
+                        new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(LaunchHooks), nameof(LaunchHooks.OnEjectorFired)))
                     );
+                LaunchHooks.EjectorHooked = true;
                 return matcher.InstructionEnumeration();
             }
             catch (Exception ex)
@@ -220,15 +221,10 @@ namespace PlanetFreeze
                         new CodeInstruction(OpCodes.Ldarg_0),
                         new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(typeof(SiloComponent), nameof(SiloComponent.localPos))),
                         loadInstruction,
-                        HarmonyLib.Transpilers.EmitDelegate<Action<int, Vector3, DysonNode>>((planetId, localPos, autoDysonNode) =>
-                        {
-                            if (MainManager.Planets.TryGetValue(planetId, out var factoryData) && factoryData.IsNextIdle)
-                            {
-                                // Assume layerId < 16, nodeId < 4096
-                                factoryData.AddDysonData(planetId, (autoDysonNode.layerId << 12) | (autoDysonNode.id & 0x0FFF), localPos);
-                            }
-                        })
+                        // PlanetFreeze 1.2.0: upstream's record for the idle replay plus the launch count of a Measuring factory
+                        new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(LaunchHooks), nameof(LaunchHooks.OnSiloFired)))
                     );
+                LaunchHooks.SiloHooked = true;
                 return matcher.InstructionEnumeration();
             }
             catch
@@ -238,7 +234,8 @@ namespace PlanetFreeze
             }
         }
 
-        public static void AddBullet(DysonSwarm swarm, in ProjectileData projectile)
+        /// <summary>Upstream's idle replay of one bullet; true if it was launched (PlanetFreeze 1.2.0: counted while measuring).</summary>
+        public static bool AddBullet(DysonSwarm swarm, in ProjectileData projectile)
         {
             ref AstroData[] astroDatas = ref GameMain.data.galaxy.astrosData;
             int orbitId = -projectile.TargetId;
@@ -252,10 +249,13 @@ namespace PlanetFreeze
                 bullet.maxt = (float)((bullet.uEnd - bullet.uBegin).magnitude / 4000.0);
                 bullet.uEndVel = VectorLF3.Cross(bullet.uEnd - starPos, swarm.orbits[orbitId].up).normalized * Math.Sqrt(swarm.dysonSphere.gravity / swarm.orbits[orbitId].radius);
                 swarm.AddBullet(bullet, orbitId);
+                return true;
             }
+            return false;
         }
 
-        public static void AddRocket(DysonSphere sphere, in ProjectileData projectile, int idleCount)
+        /// <summary>Upstream's idle replay of one rocket; true if it found a node (PlanetFreeze 1.2.0: counted while measuring).</summary>
+        public static bool AddRocket(DysonSphere sphere, in ProjectileData projectile, int idleCount)
         {
             ref AstroData[] astroDatas = ref GameMain.data.galaxy.astrosData;
             // Assume layerId < 16, nodeId < 4096
@@ -275,15 +275,16 @@ namespace PlanetFreeze
                 if ((node._spReq - node.spOrdered) > 0)
                 {
                     // if node is not full, add to original node
-                    sphere.AddDysonRocket(rocket, node);
+                    return sphere.AddDysonRocket(rocket, node) > 0;
                 }
                 else if (sphere.GetAutoNodeCount() > 0)
                 {
                     // if node is full, find another node waiting to build
                     if ((node = sphere.GetAutoDysonNode(nodeId)) != null) 
-                        sphere.AddDysonRocket(rocket, node);
+                        return sphere.AddDysonRocket(rocket, node) > 0;
                 }
             }
+            return false;
         }
     }
 }

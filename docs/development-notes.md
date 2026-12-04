@@ -30,8 +30,8 @@ Lesson: a supplier's own vessels are loaded at dispatch in task 701 (GalacticTra
 ## How a planet freezes
 
 A factory is a **candidate** when `FreezeMode` allows it (`Listed`: its planet id is in `FreezePlanets`; `Auto`: any)
-and it is not the local planet, not a gas giant, and has no EM-rail ejector or vertical launching silo (ray receivers
-only with `FreezeRayReceivers`). A candidate is **Measuring**: simulated every tick in real time, its station changes
+and it is not the local planet, not a gas giant, and has no EM-rail ejector or vertical launching silo (since 1.2.0 they
+may with `FreezeLaunchers`; ray receivers only with `FreezeRayReceivers`). A candidate is **Measuring**: simulated every tick in real time, its station changes
 (not ships / drones, which keep running) and statistics summed per window of `FreezeWindowTicks` ticks.
 
 It **freezes** when the last `FreezeStableWindows` (K) windows agree: every item (summed over the planet's stations) and
@@ -61,6 +61,30 @@ a state file whose windows are not steady is not restored (it measures again).
 proliferator points, warpers, vein-collector minerals), clamped to [0, max]; what a full / empty slot could not take
 is kept in a bank of up to `|rate| x FreezeSlackTicks` items. Statistics registers are set to the measured average;
 research is replayed in matrix points.
+
+## Launchers (1.2.0, `FreezeLaunchers`, off by default)
+
+Planets with EM-rail ejectors / vertical launching silos may freeze. **Measuring**: the ejector / silo transpilers
+(`DysonLogic.cs`, the call sites upstream already used for its idle replay) call `LaunchHooks.OnEjectorFired` /
+`OnSiloFired`; a Measuring factory counts sails per swarm orbit (the orbit the bullet flies to, `runtimeOrbitId`) and
+rockets per window (`WindowRecord.Sails` / `Rockets`; slow measuring's idle ticks count what `DysonIdleTick` replays).
+They take part in the stability test like an item flow (sails per orbit and rockets compared pairwise, abs + rel
+tolerance, no planet term; also the low-flow and quick-refreeze tests). **Frozen** (frame begin, main thread):
+- sails: exact carry per orbit, handed to `DysonSwarm.AddSolarSailList`, the game's own deferred insertion of an arriving
+  bullet; task 3321 adds them with the normal sail life, orbit count and 11901 statistics. No bullet is simulated (that
+  is the DysonSwarmBullet cost); the flight (a few seconds) is skipped: sails reach the swarm that much earlier at the
+  freeze and that much later after the wake (real ejectors start again), which cancels over a frozen period.
+  Position: the orbit point the planet's ejectors aim at, with AddBullet's and the arrival's scatter.
+- rockets: per rocket `OrderConstructSp` + `ConstructSp` on the sphere's auto node (what `AddDysonRocket` does at launch
+  and `RocketGameTick` at arrival: same structure point, 11902 statistics; dark-fog hatred as the silo); the flight is
+  skipped. Only while the sphere has an auto node; otherwise they wait and the factory wakes after 60 ticks (Dyson).
+- statistics: the sails / rockets the launchers took are the factory's measured consumption and the towers' measured
+  flow (as before); 11901 / 11902 / 11903 are registered live by the swarm / sphere, never by the frozen average.
+
+Wakes: swarm orbits changed (Dyson), an orbit gone / disabled that sails go to (Dyson, at once), sphere layers changed
+(silos, Dyson), the sphere has nothing to build (Dyson) or something again after the silos idled while measured
+(Dyson), an ejector's orbit setting changed (Layout; part of the 60-tick signature). The state file (version 10)
+keeps the launch rates, carries and the signatures; a load whose swarm / layers / ejector settings differ measures.
 
 ## Wakes (back to Measuring)
 
@@ -94,6 +118,7 @@ research is replayed in matrix points.
 | `FreezeUnstableAfter` / `FreezeUnstableN2` | 4 / 1 | slow measuring (1 tick in N plus upstream replay for a planet that keeps failing); **off by default since 0.9.1**: it overstated a planet whose inputs swing (lab: 毕宿六 - 5号星 反物质 8.4 a minute under slow measuring against 4.9–6.6 simulated, 6.8 in the unfrozen control) |
 | `FreezeQuickRefreeze` | true | one agreeing window after Tech / MaxTicks / Config |
 | `FreezeRayReceivers` | false | let receiver planets freeze (fixed in 0.7.8.4, not yet confirmed in a real run) |
+| `FreezeLaunchers` | false | let planets with EM-rail ejectors / silos freeze (1.2.0, see Launchers) |
 | `FreezeDysonTol` | 0.05 | receiver wake |
 | `FreezeShadow` / `FreezeShadowVariants` | false / `E,G` | shadow validation (slow: nothing is frozen) |
 | `FreezeAdaptStep` / `FreezeAdaptTicks` / `FreezeAdaptMax` / `FreezeAdaptWakeLow` | 0.02 / 600 / 1.5 / 0.5 | model F only (see below) |
@@ -141,7 +166,8 @@ loading that save restores the planets that still match, the rest measure again.
 
 - Inside a frozen planet only stations change: belts, boxes, tanks, buildings stay as they were; power is not
   simulated (stations charge at the last satisfaction); a power shortage that starts while frozen is not seen.
-- Dark fog, turrets, shields on frozen planets; EM-rail ejectors, silos, gas giants never freeze.
+- Dark fog, turrets, shields on frozen planets; gas giants never freeze; EM-rail ejectors / silos only with `FreezeLaunchers`
+  (not in shadow mode: a Shadow launcher planet is simulated, its launches are not modelled).
 - `GameLogic.timei` is one value a frame: with `UpdatePeriod` > 1 Measuring planets see upstream's focus time; use 1.
 - Needs ≥ 2 worker threads (as upstream). Changing N in the UI resets all freeze state.
 - A frozen slot's proliferator points are clamped at 0.

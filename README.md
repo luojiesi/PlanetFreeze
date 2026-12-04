@@ -72,6 +72,7 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
 | `Freeze / FreezeTrendTol` | 0.03 | output still rising by more than this through every window: keep measuring (0 = off) |
 | `Freeze / FreezeMaxTicks` | 36000 | a frozen planet is re-measured after this long |
 | `Freeze / FreezeRayReceivers` | false | let planets with ray receivers freeze |
+| `Freeze / FreezeLaunchers` | false | let planets with EM-rail ejectors / vertical launching silos freeze: their measured sails (per swarm orbit) and rockets go straight into the swarm / sphere, no flight simulated |
 
 The other `Freeze*` entries are tolerances and debugging switches; their descriptions are in the config file.
 `docs/development-notes.md` records how the model was built and checked.

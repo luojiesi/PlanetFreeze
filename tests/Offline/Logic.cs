@@ -93,6 +93,8 @@ public static class Logic
         SurplusProducer();
         PeriodMix();
         Listed();
+        Launchers();
+        LaunchersUnstable();
 
         Console.WriteLine("\n== 2b. FreezeMode Off = upstream 0.7.7 SetFactories decisions");
         OffEquivalence();
@@ -353,8 +355,11 @@ public static class Logic
         public readonly Random Rnd = new Random(5);
         public long WarperReal;     // warpers used by "ships" while frozen
 
+        public Action<PlanetFactory, long> Launch;   // 1.2.0: the factory's ejectors / silos (calls LaunchHooks as the transpilers do)
+
         public void Phase1(PlanetFactory f, FactoryProductionStat st, long t)
         {
+            Launch?.Invoke(f, t);
             var s = St(f);
             int a = PatA[t % 5];
             if (Ramp > 0) { long w = (t - T0) / 1800; a += (int)((w * (t % 4 + 1)) / 4 - (w * (t % 4)) / 4); }   // + window/4 a tick: +450 a window
@@ -437,6 +442,7 @@ public static class Logic
         public bool IdleHashOk = true;
         public int WorkCount;
         public Action<Sim> EveryTick;
+        public Action<Sim, int> OnFreezeStart;   // factory i froze this tick (before its first frozen frame)
         public Action<Sim> BeforeFrame;       // task 701 (GalacticTransport: a supplier's vessels loaded at dispatch), before everything
         public DysonSphere Sphere;            // receivers: emulate BeforeGameTick (801) and the power-phase requests (1201)
         public long[] ReceiverReq;            // per factory: request a tick while simulated
@@ -478,11 +484,13 @@ public static class Logic
                     FrozenTicks[i] = 0; HashFrozen[i] = 0; WarpApplied[i] = 0; IncApplied1[i] = 0; FreezeTick[i] = T; P[i].WarperReal = 0;
                     Array.Clear(Applied[i], 0, 3);
                     ProdStart[i] = Total(Pool[i], Mx, 6); ConsAStart[i] = Total(Pool[i], A, 13); ConsWStart[i] = Total(Pool[i], Wp, 13);
+                    OnFreezeStart?.Invoke(this, i);
                 }
                 last[i] = m.Mode;
             }
             for (int i = 0; i < n; i++) prepare.Invoke(null, new object[] { i });
             if (Sphere != null) { Sphere.energyReqCurrentTick = 0; FreezeManager.AddFrozenDysonRequests(); FrozenReqSum += Sphere.energyReqCurrentTick; }
+            FreezeManager.AddFrozenLaunches();   // 1.2.0: frame begin (a no-op without frozen launchers)
             for (int i = 0; i < n; i++) if (M(i).IsActive) { M(i).StationBeforeTick(); M(i).DysonBeforeTick(); }
             if (Sphere != null && ReceiverReq != null)
                 for (int i = 0; i < n; i++) if (M(i).IsActive && ReceiverReq[i] > 0) { F[i].powerSystem.genPool[1].capacityCurrentTick = ReceiverReq[i]; Sphere.energyReqCurrentTick += ReceiverReq[i]; }
@@ -684,6 +692,7 @@ public static class Logic
     static void Defaults()
     {
         var o = new FreezeOptions();
+        Check(!o.Launchers, "1.2.0: FreezeLaunchers off by default");
         Check(o.WindowTicks == 3600 && o.StableWindows == 3 && o.RelTol == 0.15 && o.AbsTol == 30 && o.PlanetRelTol == 0.01 && o.SlackTicks == 3600 && o.MaxTicks == 36000 && o.RegimeTicks == 1800 && o.GrowAfter == 4 && o.MaxWindowMult == 4 && o.LowFlowPerMin == 30000 && o.ThrottleWake == 2 && o.ThrottleAvgWake == 2 && o.UnstableAfter == 4 && o.UnstableN == 1 && o.QuickRefreeze && o.Model == FreezeModel.H && !o.CatchUp && o.TrendTol == 0.03,
             "defaults: W 3600, K 3, RelTol 0.15, AbsTol 30, PlanetRelTol 0.01, SlackTicks 3600, MaxTicks 36000, RegimeTicks 1800, GrowAfter 4, MaxWindowMult 4, LowFlowPerMin 30000, throttle wakes off (2), UnstableAfter 4, UnstableN 1 (slow measuring off), QuickRefreeze on, FreezeModel G, catch-up off, TrendTol 0.03");
         string t2 = FreezeManager.SetOption("RegimeTicks", 900) + FreezeManager.SetOption("GrowAfter", 3) + FreezeManager.SetOption("MaxWindowMult", 8) + FreezeManager.SetOption("LowFlowPerMin", 12345);
@@ -2646,6 +2655,212 @@ public static class Logic
     }
 
     // ================================================================== 2b. Off = upstream
+
+    // ================================================================== 1.2.0 FreezeLaunchers
+
+    /// <summary>A sphere with a swarm of two orbits (radius 25000 / 30000), one layer and one auto node (a rocket target).</summary>
+    static DysonSphere LaunchSphere()
+    {
+        var sph = (DysonSphere)FormatterServices.GetUninitializedObject(typeof(DysonSphere));
+        var sw = (DysonSwarm)FormatterServices.GetUninitializedObject(typeof(DysonSwarm));
+        sph.swarm = sw; sw.dysonSphere = sph;
+        sw.orbits = new SailOrbit[32]; sw.orbitCursor = 3;
+        for (int o = 1; o <= 2; o++) sw.orbits[o] = new SailOrbit { id = o, enabled = true, radius = 20000 + 5000 * o, up = new UnityEngine.Vector3(0, 1, 0) };
+        sph.autoNodes = new DysonNode[8];
+        sph.autoNodes[0] = (DysonNode)FormatterServices.GetUninitializedObject(typeof(DysonNode));
+        sph.autoNodeCount = 1;
+        var layer = (DysonSphereLayer)FormatterServices.GetUninitializedObject(typeof(DysonSphereLayer));
+        layer.id = 1; layer.nodeCursor = 5; layer.frameCursor = 3; layer.shellCursor = 2; layer.orbitRadius = 30000;
+        sph.layersIdBased = new DysonSphereLayer[11]; sph.layersIdBased[1] = layer;
+        GameMain.data.dysonSpheres[0] = sph;
+        return sph;
+    }
+
+    static void SetTarget(DysonSphere sph, bool on)
+    {
+        sph.autoNodes[0] = on ? (DysonNode)FormatterServices.GetUninitializedObject(typeof(DysonNode)) : null;
+        sph.autoNodeCount = on ? 1 : 0;
+    }
+
+    /// <summary>
+    /// Factory 1 has an EM-rail ejector and a silo: a sail to orbit 1 every <paramref name="div1"/>[0] ticks, to orbit 2 every
+    /// 3 ticks, a rocket every 10 ticks while the sphere has a target (what the transpilers report through LaunchHooks).
+    /// </summary>
+    static Sim LaunchWorld(int planetBase, DysonSphere sph, int[] div1)
+    {
+        var sim = World(3, (i, s) =>
+        {
+            s.F[i] = MakeFactory(i, planetBase + i, ejector: i == 1);
+            if (i == 1)
+            {
+                var fs = s.F[i].factorySystem;
+                fs.ejectorPool[1].orbitId = 1;
+                fs.siloCursor = 2; fs.siloPool = new SiloComponent[2]; fs.siloPool[1].id = 1;
+                var node = (DysonNode)FormatterServices.GetUninitializedObject(typeof(DysonNode));
+                s.P[i].Launch = (f, t) =>
+                {
+                    if (t % div1[0] == 0) LaunchHooks.OnEjectorFired(f.planetId, default(UnityEngine.Vector3), 1, 1);
+                    if (t % 3 == 0) LaunchHooks.OnEjectorFired(f.planetId, default(UnityEngine.Vector3), 0, 2);   // auto orbit: setting 0, flies to orbit 2
+                    if (t % 10 == 0 && FactoryManager.HasRocketTarget(sph)) LaunchHooks.OnSiloFired(f.planetId, default(UnityEngine.Vector3), node);
+                };
+            }
+        });
+        GameMain.data.dysonSpheres[0] = sph;   // World made a new GameData
+        SetLocal(sim.F[0].planet);
+        return sim;
+    }
+
+    static void Launchers()
+    {
+        MainManager.UpdatePeriod = 1; MainManager.FocusLocalFactory = true;
+        LaunchHooks.EjectorHooked = true; LaunchHooks.SiloHooked = true; LaunchHooks.ReplayBroken = null;
+        var sails = new long[64]; long rockets = 0;
+        LaunchHooks.SailSink = (m, sw, o, n) => { if (m.Index == 1) sails[o] += n; };
+        LaunchHooks.RocketSink = (m, sp, n) => { if (m.Index == 1) rockets += n; };
+        try
+        {
+            var o = O(1_000_000); o.Model = FreezeModel.H; o.CatchUp = false; o.RegimeTicks = 1800;
+            FreezeManager.Configure(FreezeMode.Auto, "", o);
+            var sph = LaunchSphere();
+            var div1 = new[] { 2 };
+            var sim = LaunchWorld(1901, sph, div1);
+            sim.OnFreezeStart = (s, i) => { if (i == 1) { Array.Clear(sails, 0, sails.Length); rockets = 0; } };
+            sim.Run(5401);
+            var m1 = sim.M(1);
+            Check(m1.Mode == FactoryMode.Normal && m1.TicksMeasuring == 0 && m1.NotCandidateReason == "EM-rail ejector / vertical launching silo" && sim.M(2).Mode == FactoryMode.Frozen
+                  && sails.Sum() == 0 && rockets == 0,
+                $"FreezeLaunchers off: the ejector / silo planet stays Normal as before ({m1.NotCandidateReason}), nothing replayed; the plain planet freezes");
+
+            o.Launchers = true;
+            FreezeManager.Configure(FreezeMode.Auto, "", o);
+            sim.Run(5402);
+            var c = m1.Core;
+            bool frozen = m1.Mode == FactoryMode.Frozen && c.HasLaunches;
+            Check(frozen && m1.HasEjectors && m1.HasSilos && c.SailsPerMinute(1) == 1800 && c.SailsPerMinute(2) == 1200 && c.RocketsPerMinute == 360 && c.NumSails.Where((v, k) => k != 1 && k != 2).All(v => v == 0),
+                $"FreezeLaunchers on: frozen; measured launches = what the hooks reported: {c.LaunchText()} (expected orbit 1 1800, orbit 2 1200 by the orbit flown to, rockets 360)");
+            var diag = FreezeManager.GetDiagnostics().First(d => d.FactoryIndex == 1);
+            Check(diag.HasEjectors && diag.HasSilos && diag.Launches.Contains("orbit 1 1800") && FreezeManager.OptionsText().Contains("Launchers=True"),
+                $"diagnostics (FreezeRead): {diag.Launches}; options text has Launchers=True");
+
+            sim.Run(3600);
+            long mt = sim.FrozenTicks[1];
+            bool exact = Enumerable.Range(1, 2).All(k => sails[k] == Trunc(mt, c.NumSails[k], c.Den)) && rockets == Trunc(mt, c.NumRockets, c.Den);
+            double s1 = sails[1] * 3600.0 / mt, s2 = sails[2] * 3600.0 / mt, rk = rockets * 3600.0 / mt;
+            Check(exact && Math.Abs(s1 / 1800 - 1) < 0.01 && Math.Abs(s2 / 1200 - 1) < 0.01 && Math.Abs(rk / 360 - 1) < 0.01 && m1.Wakes.Sum() == 0 && m1.SailsReplayed == sails.Sum() && m1.RocketsReplayed == rockets,
+                $"frozen replay over {mt} ticks: sails orbit 1 {s1:0.#}/min, orbit 2 {s2:0.#}/min, rockets (structure points) {rk:0.#}/min = the measured windows (exact carry: trunc(ticks x num / den)); no wake");
+
+            // save / load: the frozen launcher is restored and its carry continues exactly
+            string dir = Path.Combine(Path.GetTempPath(), "PlanetFreezeOfflineState", Guid.NewGuid().ToString("N"));
+            FreezeState.DirectoryOverride = dir; FreezeState.StateFile = ""; FreezeState.IgnoreTick = false;
+            long T = GameMain.gameTick;
+            var before = CoreBytes(m1.Core);
+            FreezeState.TryWrite(T, out string path);
+            var wf = new PlanetFactory[3]; var idf = new PlanetFactory[3]; var tf = new long[3];
+            MainManager.Init(); FreezeState.OnGameBegin(); GameMain.gameTick = T + 1; MainManager.SetFactories(wf, idf, tf);
+            var r1 = sim.M(1);
+            bool restored = r1.Mode == FactoryMode.Frozen && r1.RestoredFromFile == 1 && CoreBytes(r1.Core).SequenceEqual(before);
+            sim.Run(2000);
+            c = r1.Core; mt = sim.FrozenTicks[1];
+            exact = Enumerable.Range(1, 2).All(k => sails[k] == Trunc(mt, c.NumSails[k], c.Den)) && rockets == Trunc(mt, c.NumRockets, c.Den);
+            Check(restored && exact && r1.Wakes.Sum() == 0, $"save / load: the frozen launcher is restored byte-identical and its launches continue exactly across the load ({FreezeState.LastRead})");
+            // a load whose swarm differs from the freeze is not restored
+            T = GameMain.gameTick;
+            FreezeState.TryWrite(T, out _);
+            sph.swarm.orbits[1].radius += 500;
+            MainManager.Init(); FreezeState.OnGameBegin(); GameMain.gameTick = T + 1; MainManager.SetFactories(wf, idf, tf);
+            Check(sim.M(1).Mode == FactoryMode.Measuring && FreezeState.LastRejectReasons.Contains("swarm orbits"), $"a load with other swarm orbits than at the freeze: not restored, it measures ({FreezeState.LastRejectReasons})");
+            sph.swarm.orbits[1].radius -= 500;
+            FreezeState.DirectoryOverride = null;
+            try { Directory.Delete(dir, true); } catch { }
+
+            // nothing to build: no rocket target -> the rockets wait, the sails go on, the factory wakes after 60 ticks
+            m1 = sim.M(1);
+            sim.Run(5402);
+            Check(m1.Mode == FactoryMode.Frozen && m1.Core.NumRockets > 0, "measured again and frozen after the load");
+            long rk0 = rockets, sl0 = sails[1];
+            SetTarget(sph, false);
+            long tOff = sim.T;
+            long wakeAt = -1;
+            sim.EveryTick = s => { if (wakeAt < 0 && s.M(1).Mode != FactoryMode.Frozen) wakeAt = s.T; };
+            sim.Run(70);
+            Check(rockets == rk0 && sails[1] > sl0 && m1.Wakes[(int)WakeReason.Dyson] == 1 && wakeAt - tOff <= FreezeCore.NoTargetWakeTicks + 1 && m1.LastWakes.Last().Note.Contains("nothing to build"),
+                $"the sphere has nothing to build: no structure point replayed, sails go on, Dyson wake after {wakeAt - tOff} ticks ({m1.LastWakes.Last()})");
+            // the silos idle while measured: frozen with sails only; a target appearing wakes it
+            sim.EveryTick = null;
+            sim.Run(5402);
+            bool idleFrozen = m1.Mode == FactoryMode.Frozen && m1.Core.NumRockets == 0 && m1.Core.NumSails != null;
+            rk0 = rockets;
+            sim.Run(300);
+            bool noRockets = rockets == rk0 && m1.Mode == FactoryMode.Frozen;
+            SetTarget(sph, true);
+            int d0 = m1.Wakes[(int)WakeReason.Dyson];
+            sim.Run(61);
+            Check(idleFrozen && noRockets && m1.Wakes[(int)WakeReason.Dyson] == d0 + 1 && m1.LastWakes.Last().Note.Contains("something to build"),
+                $"silos idle while measured: frozen with sails only, no rockets replayed; the sphere gets something to build: wake within 60 ticks ({m1.LastWakes.Last()})");
+
+            // swarm orbit edited / layer added / ejector orbit setting changed: wake within 60 ticks
+            sim.Run(5402);
+            bool f1 = m1.Mode == FactoryMode.Frozen;
+            sph.swarm.orbits[2].radius += 1000;
+            d0 = m1.Wakes[(int)WakeReason.Dyson];
+            sim.Run(61);
+            Check(f1 && m1.Wakes[(int)WakeReason.Dyson] == d0 + 1 && m1.LastWakes.Last().Note.Contains("swarm orbits"), $"swarm orbit edited: Dyson wake within 60 ticks ({m1.LastWakes.Last()})");
+            sim.Run(5402);
+            f1 = m1.Mode == FactoryMode.Frozen;
+            sph.layersIdBased[1].nodeCursor++;
+            d0 = m1.Wakes[(int)WakeReason.Dyson];
+            sim.Run(61);
+            Check(f1 && m1.Wakes[(int)WakeReason.Dyson] == d0 + 1 && m1.LastWakes.Last().Note.Contains("sphere layers"), $"sphere layer edited (node added): Dyson wake within 60 ticks ({m1.LastWakes.Last()})");
+            sim.Run(5402);
+            f1 = m1.Mode == FactoryMode.Frozen;
+            sim.F[1].factorySystem.ejectorPool[1].orbitId = 2;
+            int l0 = m1.Wakes[(int)WakeReason.Layout];
+            sim.Run(61);
+            Check(f1 && m1.Wakes[(int)WakeReason.Layout] == l0 + 1 && m1.LastWakes.Last().Note.Contains("ejector orbit"), $"an ejector's orbit setting changed (no entity / station change): Layout wake within 60 ticks ({m1.LastWakes.Last()})");
+            // an orbit removed while frozen: no sail goes to it, wake at once
+            sim.Run(5402);
+            f1 = m1.Mode == FactoryMode.Frozen;
+            long s2b = sails[2];
+            sph.swarm.orbits[2].id = 0;
+            d0 = m1.Wakes[(int)WakeReason.Dyson];
+            sim.Run(4);   // a sail to orbit 2 is due every 3 ticks; the wake applies at the next tick start
+            Check(f1 && sails[2] == s2b && m1.Wakes[(int)WakeReason.Dyson] == d0 + 1 && (m1.LastWakes.Last().Note.Contains("orbit 2 gone") || m1.LastWakes.Last().Note.Contains("swarm orbits")), $"orbit 2 removed: no sail replayed to it, wake at the tick after the next sail was due ({m1.LastWakes.Last()})");
+            sph.swarm.orbits[2].id = 2;
+
+            // launches reported while not measuring are not counted; switching the option off wakes it to Normal
+            sim.Run(5402);
+            o.Launchers = false;
+            FreezeManager.Configure(FreezeMode.Auto, "", o);
+            sim.Run(2);
+            Check(m1.Mode == FactoryMode.Normal && m1.TicksFrozen > 0 && m1.NotCandidateReason == "EM-rail ejector / vertical launching silo", $"FreezeLaunchers switched off: the launcher planet goes back to Normal at once ({m1.LastWakes.Last()}; {m1.NotCandidateReason})");
+        }
+        finally { LaunchHooks.SailSink = null; LaunchHooks.RocketSink = null; FreezeState.DirectoryOverride = null; }
+    }
+
+    /// <summary>Launches count in the stability test like an item flow: a sail rate that changes from window to window does not freeze.</summary>
+    static void LaunchersUnstable()
+    {
+        MainManager.UpdatePeriod = 1; MainManager.FocusLocalFactory = true;
+        LaunchHooks.EjectorHooked = true; LaunchHooks.SiloHooked = true; LaunchHooks.ReplayBroken = null;
+        LaunchHooks.SailSink = (m, sw, o, n) => { }; LaunchHooks.RocketSink = (m, sp, n) => { };
+        try
+        {
+            var o = O(1_000_000); o.Model = FreezeModel.H; o.CatchUp = false; o.RegimeTicks = 1800; o.Launchers = true;
+            FreezeManager.Configure(FreezeMode.Auto, "", o);
+            var sph = LaunchSphere();
+            var div1 = new[] { 2 };
+            var sim = LaunchWorld(1951, sph, div1);
+            sim.EveryTick = s => div1[0] = ((s.T - T0) / 1800) % 2 == 0 ? 2 : 3;   // 1800 / 1200 a window, alternating
+            sim.Run(5400 + 3 * 1800 + 2);
+            var m1 = sim.M(1);
+            Check(m1.Mode == FactoryMode.Measuring && m1.Freezes == 0 && m1.Core.LastUnstable.Contains("sails to orbit 1"),
+                $"sails to orbit 1 alternating 1800 / 1200 a window: never frozen; reason \"{m1.Core.LastUnstable}\"");
+            div1[0] = 2; sim.EveryTick = null;
+            sim.Run(4 * 1800 + 2);
+            Check(m1.Mode == FactoryMode.Frozen && Math.Abs(m1.Core.SailsPerMinute(1) / 1800 - 1) < 0.01, $"the rate settles: frozen within 1 % of 1800 sails a minute to orbit 1 (the window the rate changed in may agree within the tolerance: {m1.Core.LaunchText()})");
+        }
+        finally { LaunchHooks.SailSink = null; LaunchHooks.RocketSink = null; }
+    }
 
     static void OffEquivalence()
     {

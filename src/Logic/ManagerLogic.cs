@@ -21,6 +21,7 @@ namespace PlanetFreeze
             totalHashByIdle = 0;
 
             FreezeManager.AddFrozenDysonRequests(); // PlanetFreeze fork: frozen receivers' averaged request (after the 801 reset)
+            FreezeManager.AddFrozenLaunches();      // PlanetFreeze 1.2.0: frozen ejectors' sails / silos' rockets
 
             // 更新Active Manager
             var gameLogic = GameMain.logic;
@@ -137,7 +138,7 @@ namespace PlanetFreeze
             else if (manager.Mode == FactoryMode.Frozen)
             {
                 manager.FrozenDysonCheck(GameMain.gameTick);
-                Lab_IdleTick(index); // PlanetFreeze fork: hashRegister holds the averaged hash; no ejector / silo / receiver here
+                Lab_IdleTick(index); // PlanetFreeze fork: hashRegister holds the averaged hash; launches / receivers are replayed at frame begin
             }
             else
             {

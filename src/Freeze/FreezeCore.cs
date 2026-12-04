@@ -52,6 +52,9 @@ namespace PlanetFreeze
         public bool BalanceGate = false;        // also an unbalanced freeze by the normal stability rule fails (the low-flow rule always needs balance)
         // 1.0.2: a factory whose output is still rising (cold start, a jam just cleared) is not frozen half way up
         public double TrendTol = 0.03;          // research hash / top-3 production rising through every window by more than this share: keep measuring (0 = off)
+        // 1.2.0: factories with EM-rail ejectors / vertical launching silos may freeze; their measured launches (sails per
+        // swarm orbit, rockets) are replayed straight into the swarm / sphere (FreezeLaunch.cs)
+        public bool Launchers = false;
 
         public FreezeOptions Clone() => (FreezeOptions)MemberwiseClone();
 
@@ -157,7 +160,43 @@ namespace PlanetFreeze
         public double DysonCoefSum, DysonGenSum;   // sphere response ratio / generation, sampled every tick (receivers only)
         public int DysonSamples;
         public Dictionary<int, long> ItemTotals;                // count delta per item over all stations (filled at window end)
+        /// <summary>1.2.0: sails the factory's EM-rail ejectors launched, per swarm orbit id (null = none); rockets its silos launched.</summary>
+        public long[] Sails;
+        public long Rockets;
         public long Hash => Power[4];
+
+        /// <summary>Sails launched to orbit <paramref name="orbit"/> in this window (0 outside the array).</summary>
+        public long SailsTo(int orbit) => Sails != null && orbit >= 0 && orbit < Sails.Length ? Sails[orbit] : 0;
+
+        public void AddSails(int orbit, long n)
+        {
+            if (orbit <= 0 || n == 0) return;
+            if (Sails == null) Sails = new long[Math.Max(orbit + 1, 32)];
+            else if (orbit >= Sails.Length) Array.Resize(ref Sails, Math.Max(orbit + 1, Sails.Length * 2));
+            Sails[orbit] += n;
+        }
+
+        /// <summary>Any launch in this window.</summary>
+        public bool HasLaunches
+        {
+            get
+            {
+                if (Rockets != 0) return true;
+                if (Sails != null) foreach (long v in Sails) if (v != 0) return true;
+                return false;
+            }
+        }
+
+        /// <summary>The launch flows of the window as (key, amount): key -2 = rockets, -100 - orbit = sails to that orbit.</summary>
+        public IEnumerable<KeyValuePair<int, long>> LaunchTotals()
+        {
+            if (Sails != null) for (int o = 1; o < Sails.Length; o++) if (Sails[o] != 0) yield return new KeyValuePair<int, long>(SailKey(o), Sails[o]);
+            if (Rockets != 0) yield return new KeyValuePair<int, long>(RocketKey, Rockets);
+        }
+
+        public const int RocketKey = -2;
+        public static int SailKey(int orbit) => -100 - orbit;
+        public static string LaunchKeyText(int key) => key == RocketKey ? "rockets" : key <= -100 ? "sails to orbit " + (-100 - key) : "item " + key;
 
         public WindowRecord(SlotLayout l)
         {
@@ -299,6 +338,7 @@ namespace PlanetFreeze
         {
             double ticks = Window, max = 0;
             foreach (var v in Current.ItemTotals.Values) max = Math.Max(max, Math.Abs(v) * 3600.0 / ticks);
+            foreach (var kv in Current.LaunchTotals()) max = Math.Max(max, Math.Abs(kv.Value) * 3600.0 / ticks);   // 1.2.0: launches count like items
             if (max >= Opt.LowFlowPerMin) return false;
             // 0.9.3: only a steady window (a one-way transient, e.g. a tower filling empty belts, is not frozen as a flow)
             if (!WindowsBalanced(new[] { Current }, out string bwhy))
@@ -318,6 +358,12 @@ namespace PlanetFreeze
             foreach (var k in new List<int>(avg.ItemTotals.Keys)) avg.ItemTotals[k] = (long)Math.Round((double)avg.ItemTotals[k] / QuickRef.Count);
             long h = 0; foreach (var r in QuickRef) h += r.Power[4];
             avg.Power[4] = QuickHashExempt ? Current.Power[4] : (long)Math.Round((double)h / QuickRef.Count);
+            {   // 1.2.0: the launches of the frozen windows, averaged
+                long rk = 0; var sails = new Dictionary<int, long>();
+                foreach (var r in QuickRef) { rk += r.Rockets; if (r.Sails != null) for (int o = 1; o < r.Sails.Length; o++) { sails.TryGetValue(o, out long v); sails[o] = v + r.Sails[o]; } }
+                avg.Rockets = (long)Math.Round((double)rk / QuickRef.Count);
+                foreach (var kv in sails) avg.AddSails(kv.Key, (long)Math.Round((double)kv.Value / QuickRef.Count));
+            }
             if (!WindowsStable(new[] { avg, Current }, Opt.AbsTol, Opt.RelTol, Opt.PlanetRelTol, out why, LastWorst)) return false;
             // 1.0.2: output rose since the freeze (a jam cleared, the cold start went on): measure from scratch instead
             var trendRef = new List<WindowRecord>(QuickRef) { Current };
@@ -417,6 +463,7 @@ namespace PlanetFreeze
         {
             var sum = new Dictionary<int, long>();
             foreach (var r in Recent) foreach (var kv in r.ItemTotals) { sum.TryGetValue(kv.Key, out long v); sum[kv.Key] = v + kv.Value; }
+            foreach (var r in Recent) foreach (var kv in r.LaunchTotals()) { sum.TryGetValue(kv.Key, out long v); sum[kv.Key] = v + kv.Value; }   // 1.2.0: keys < 0
             double ticks = (double)Recent.Count * Window, max = 0;
             foreach (var v in sum.Values) max = Math.Max(max, Math.Abs(v) * 3600.0 / ticks);
             return max;
@@ -432,7 +479,7 @@ namespace PlanetFreeze
             public long A, B;
             public double Tol;
             public double Ratio => Tol > 0 ? Math.Abs((double)A - B) / Tol : (A == B ? 0 : double.PositiveInfinity);
-            public override string ToString() => $"{(ItemId < 0 ? "hash" : "item " + ItemId)}: {A} vs {B} (tolerance {Tol:0})";
+            public override string ToString() => $"{(ItemId == -1 ? "hash" : WindowRecord.LaunchKeyText(ItemId))}: {A} vs {B} (tolerance {Tol:0})";
         }
 
         /// <summary>Windows refused by the trend rule since this core was made (diagnostic).</summary>
@@ -525,6 +572,15 @@ namespace PlanetFreeze
             foreach (int item in items)
                 checks.Add(Worst(w, r => { r.ItemTotals.TryGetValue(item, out long v); return v; }, absTol + planetTerm, relTol, item));
             checks.Add(Worst(w, r => r.Hash, absTol, relTol, -1));
+            // 1.2.0: launches (sails per orbit, rockets) like an item flow, without the planet term (only when there are any:
+            // a factory without launchers compares exactly as before)
+            var launchKeys = new HashSet<int>();
+            foreach (var r in w) foreach (var kv in r.LaunchTotals()) launchKeys.Add(kv.Key);
+            foreach (int key in launchKeys)
+            {
+                int o = -100 - key;
+                checks.Add(Worst(w, r => key == WindowRecord.RocketKey ? r.Rockets : r.SailsTo(o), absTol, relTol, key));
+            }
             checks.Sort((x, y) => y.Ratio.CompareTo(x.Ratio));
             if (worst != null)
             {
@@ -624,6 +680,7 @@ namespace PlanetFreeze
             StatItems = statItems ?? new int[0];
             if (NewHashOnly) NumPower[4] = Recent[Recent.Count - 1].Power[4] * k;   // Tech: the new tech's hash rate only
             MeasuredHash = NumPower[4];
+            FreezeLaunches();   // 1.2.0: launch numerators (none for a factory without launches)
             WindowsBalanced(Recent, out _);   // diagnostic only (BalanceWorst / BalanceOk); changes nothing frozen
         }
 
