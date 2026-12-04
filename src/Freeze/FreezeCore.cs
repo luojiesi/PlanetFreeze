@@ -31,7 +31,7 @@ namespace PlanetFreeze
         public double LowFlowPerMin = 30000;    // every item below this (K-window average): freeze even if unstable
         public double ThrottleWake = 2;         // b or s above this for RegimeTicks consecutive ticks wakes (shares <= 1: 2 = never)
         public double ThrottleAvgWake = 2;      // average activity loss since the freeze above this (after a full window) wakes (2 = never)
-        public int UnstableAfter = 4;           // failed comparisons in a row (across window growth) before slow measuring
+        public int UnstableAfter = 4;           // failed comparisons in a row (across window growth) before slow measuring; 0 = from the start
         public int UnstableN = 1;               // slow measuring period when UpdatePeriod = 1 (1 = off; made odd)
         public bool QuickRefreeze = true;       // after a Tech / MaxTicks / Config wake: refreeze after one agreeing window
         public bool RayReceivers = false;       // factories with ray receivers may freeze
@@ -75,7 +75,7 @@ namespace PlanetFreeze
             if (LowFlowPerMin < 0) LowFlowPerMin = 0;
             if (ThrottleWake < 0) ThrottleWake = 0;
             if (ThrottleAvgWake < 0) ThrottleAvgWake = 0;
-            if (UnstableAfter < 1) UnstableAfter = 1;
+            if (UnstableAfter < 0) UnstableAfter = 0;   // 1.1.0: 0 = slow measuring from the first window
             if (UnstableN < 1) UnstableN = 1;
             if (DysonTol < 0) DysonTol = 0;
             if (CriticalMinShare < 0) CriticalMinShare = 0;

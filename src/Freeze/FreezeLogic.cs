@@ -412,6 +412,9 @@ namespace PlanetFreeze
             PendingRestart = false;
             PendingWake = -1;
             FreezeManager.TakeMined(factory.index, null);   // forget what PlanetMiner mined before this window
+            // 1.1.0: UnstableAfter = 0 -> every measurement runs 1 tick in N from its first window (user 2026-12-03:
+            // "测量的这个阶段最好也变成平均数"); the measured rates are the sample-and-hold replay's, as with slow measuring
+            if (Core.Opt.UnstableAfter == 0 && SlowPeriod <= 1 && SlowPeriodSetting(Core.Opt) > 1) SlowPeriod = SlowPeriodSetting(Core.Opt);
             TakeSignature();
             EnsureStationDataPoolSize(factory.transport.stationCursor);
         }

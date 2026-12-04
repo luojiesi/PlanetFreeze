@@ -57,6 +57,7 @@ public static class Logic
         BalanceNormalGate();
         BalanceRestore();
         SlowMeasuring();
+        SlowFromStart();
         QuickRefreeze();
         MatrixLimitedTech();
         WakeRequest();
@@ -1891,6 +1892,27 @@ public static class Logic
         double prod = m.Mode == FactoryMode.Frozen ? (double)m.Core.NumProd[Array.IndexOf(m.Core.StatItems, Mx)] / m.Core.Den : 0;
         Check(m.Mode == FactoryMode.Frozen && Math.Abs(rate + 2.6) < 0.03 && Math.Abs(prod - (double)m.Core.NumCount[1] / m.Core.Den) < 0.01 && m.SlowPeriod == 0,
             $"steady again: the windows built from what the stations really got (replays included) agree and it freezes on the true rates (A {rate:0.###} a tick; matrix statistics {prod:0.###} = station gain {(double)m.Core.NumCount[1] / m.Core.Den:0.###}: the registers kept on idle ticks are counted every tick)");
+    }
+
+    static void SlowFromStart()
+    {
+        // 1.1.0: UnstableAfter 0 = every measurement simulated 1 tick in N from its first window; the local planet stays live
+        MainManager.UpdatePeriod = 1; MainManager.FocusLocalFactory = true;
+        var o = O(); o.UnstableAfter = 0; o.UnstableN = 3;
+        FreezeManager.Configure(FreezeMode.Auto, "", o);
+        var sim = World(2, (i, s) => s.F[i] = MakeFactory(i, 1101 + i));
+        SetLocal(sim.F[0].planet);
+        sim.Run(10);
+        var m = sim.M(1);
+        bool pattern = true;
+        sim.EveryTick = s => { if (m.Mode == FactoryMode.Measuring && m.IsActive != ((1 + s.T) % 3 == 0)) pattern = false; };
+        Check(m.Mode == FactoryMode.Measuring && m.SlowPeriod == 3 && FreezeManager.StatDivisor(1) == 3 && sim.M(0).SlowPeriod == 0,
+            $"UnstableAfter 0: slow 1 in 3 from the first window (SlowPeriod {m.SlowPeriod}), local planet not slowed");
+        long until = sim.T + 20000;
+        while (sim.T < until && m.Mode != FactoryMode.Frozen) sim.Tick();
+        double rate = m.Mode == FactoryMode.Frozen ? (double)m.Core.NumCount[0] / m.Core.Den : 0;
+        Check(pattern && m.Mode == FactoryMode.Frozen && Math.Abs(rate + 2.6) < 0.03 && m.SlowPeriod == 0,
+            $"slow from the start freezes on the true rates (A {rate:0.###} a tick) and leaves slow mode when frozen");
     }
 
     static void QuickRefreeze()
