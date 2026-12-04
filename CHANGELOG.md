@@ -1,4 +1,36 @@
-## Planet Freeze 1.1.0 (unreleased)
+## Planet Freeze 1.2.0 (2026-12-04)
+Measured on a 112-planet save (8.7 million buildings, 10 000 stations, 100 000 interstellar vessels): without the mod
+14 logic steps a second; with 1.0.2 about 36 (mecha on an empty planet); with 1.2.0 about 47 with the mecha on a full
+planet (with the drawing-only mod Render Trim; the full planet is otherwise limited by drawing) and 51–58 on an
+empty one. Galaxy totals (white matrices, critical photons, antimatter, deuterium, hydrogen)
+within 1 % of the unfrozen game over 25-minute runs from the same start.
+- **Ships of busy planets are moved by every worker.** The game moves all interstellar vessels of one planet on one
+  worker thread; a planet with 622 interstellar stations and 5 000 vessels in flight took 2.8 ms there while the other
+  workers waited. Planets with more than max(256, all ships / 2 / workers) vessels in flight now have their stations'
+  vessel step run in chunks of ~160 vessels by all workers, each chunk after its planet's own station step (same game
+  code; such a planet's stations see this tick's arrivals one tick later in their demand). Transport phase 3.0 → 1.6 ms.
+  Option `[Performance] SplitShipTicks` (default on).
+- The transport phase's planet order (largest first) now sorts only the planets that are really simulated; frozen
+  planets used to be sorted in and taken last.
+- **Planets with EM-rail ejectors / vertical launching silos may freeze** (`FreezeLaunchers`, now on by default): while
+  measured, sails are counted per swarm orbit and rockets per window; frozen, the sails go straight into the swarm
+  every tick (no bullet flight) and rockets into the sphere's next node. They wake when swarm orbits, sphere layers or
+  ejector orbit settings change, or the sphere has nothing left to build. State file version 10.
+- Frozen planets mine in batches: PlanetMiner is called for a frozen planet once every `FreezeMineEveryTicks` ticks
+  (new, default 10; rounded down to a multiple of PlanetMiner's pass interval, planets take turns by factory index)
+  instead of on every pass tick. With mining speed research above 60x the interval is 1 tick, so 40 frozen planets
+  meant 40 walks over every station every tick (3.4 ms of main-thread time measured in a real game). A PlanetMiner
+  build with batched passes (option `BatchFrozenPasses`) mines all passes due since the last call in one walk: same
+  ore, energy, fuel and vein depletion, about 1/10 of the CPU. An older PlanetMiner build mines the passes one by one
+  (same ore, no saving). `FreezeMineEveryTicks = 1` = the 1.0.2 behaviour; `FreezeSlowPath` calls every tick, unbatched.
+- `FreezeUnstableAfter = 0` means: every measuring planet is simulated 1 tick in `FreezeUnstableN2` from its first
+  window.
+- **New defaults** (the settings the numbers above were measured with; an existing config file keeps its old values —
+  delete the file or change them by hand to get these): `FreezeRayReceivers` true, `FreezeLaunchers` true,
+  `FreezeDysonTol` 100 (was 0.05: the sphere's response ratio jumps whenever towers elsewhere fill up and woke all
+  ray-receiver planets at once; they are re-measured at `FreezeMaxTicks` instead), `FreezeMaxTicks` 108000 (30 game
+  minutes, was 10), `FreezePlanetRelTol` 0.04 (was 0.01), `FreezeUnstableAfter` 0 and `FreezeUnstableN2` 3 (measuring
+  planets simulated 1 tick in 3; was off).
 - Frozen planets mine in batches: PlanetMiner is called for a frozen planet once every `FreezeMineEveryTicks` ticks
   (new, default 10; rounded down to a multiple of PlanetMiner's pass interval, planets take turns by factory index)
   instead of on every pass tick. With mining speed research above 60x the interval is 1 tick, so 40 frozen planets

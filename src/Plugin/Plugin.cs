@@ -68,19 +68,19 @@ namespace PlanetFreeze
             FreezeStableWindows = Config.Bind("Freeze", "FreezeStableWindows", 3, "Number of consecutive windows that must agree before a factory freezes (also the averaging length).");
             FreezeAbsTol = Config.Bind("Freeze", "FreezeAbsTol", 30, "Absolute tolerance (items per window, per item summed over all stations; also hash).");
             FreezeRelTol = Config.Bind("Freeze", "FreezeRelTol", 0.15f, "Relative tolerance (fraction of max(|a|, |b|) of the two window sums compared).");
-            FreezePlanetRelTol = Config.Bind("Freeze", "FreezePlanetRelTol", 0.01f, "Planet-relative tolerance for items: fraction of the largest |item window sum| of the planet.");
+            FreezePlanetRelTol = Config.Bind("Freeze", "FreezePlanetRelTol", 0.04f, "Planet-relative tolerance for items: fraction of the largest |item window sum| of the planet (default 0.04 since 1.2.0; was 0.01).");
             FreezeTrendTol = Config.Bind("Freeze", "FreezeTrendTol", 0.03f, "Do not freeze a factory whose research hash or one of its three largest products rises through every window by more than this share (still ramping up: cold start, a jam just cleared). 0 = off. 产出还在一路上升（冷启动、刚清完堵带）的星先不冻。");
             FreezeSlackTicks = Config.Bind("Freeze", "FreezeSlackTicks", 3600, "Bounds slack of a frozen slot = |rate per tick| x this (at least 64): count below -slack or above max + slack wakes the factory.");
-            FreezeMaxTicks = Config.Bind("Freeze", "FreezeMaxTicks", 36000, "A frozen factory is re-measured after this many ticks.");
+            FreezeMaxTicks = Config.Bind("Freeze", "FreezeMaxTicks", 108000, "A frozen factory is re-measured after this many ticks (default 108000 = 30 game minutes since 1.2.0; was 36000).");
             FreezeRegimeTicks = Config.Bind("Freeze", "FreezeRegimeTicks", 1800, "A low slot above half its max (or a high slot below half) must stay so this many consecutive ticks to wake the factory.");
             FreezeGrowAfter = Config.Bind("Freeze", "FreezeGrowAfter", 4, "After this many failed comparisons in a row the factory's window length doubles (windows restart).");
             FreezeMaxWindowMult = Config.Bind("Freeze", "FreezeMaxWindowMult", 4, "Window length at most this x FreezeWindowTicks; back to x1 after a wake.");
             FreezeThrottleWake = Config.Bind("Freeze", "FreezeThrottleWake", 2f, "Frozen: blocked share b or starved share s above this for FreezeRegimeTicks consecutive ticks wakes the factory (shares are <= 1: 2 = never).");
             FreezeThrottleAvgWake = Config.Bind("Freeze", "FreezeThrottleAvgWake", 2f, "Frozen: average activity loss 1 - (1-b)(1-s) since the freeze above this (after one full window) wakes the factory (2 = never).");
             FreezeQuickRefreeze = Config.Bind("Freeze", "FreezeQuickRefreeze", true, "After a Tech / MaxTicks / Config wake: refreeze after ONE window if it agrees with the frozen rates (hash exempt for Tech).");
-            FreezeRayReceivers = Config.Bind("Freeze", "FreezeRayReceivers", false, "Factories with ray receivers may freeze (their averaged Dyson energy request is replayed; wake on sphere response / generation change or receiver tech).");
-            FreezeLaunchers = Config.Bind("Freeze", "FreezeLaunchers", false, "Factories with EM-rail ejectors / vertical launching silos may freeze: their measured launches (sails per swarm orbit, rockets) go straight into the swarm / sphere every tick (no bullet / rocket flight); wake when the swarm orbits, the sphere's layers or the ejectors' orbit settings change, or the sphere has nothing left to build. 有电磁弹射器 / 垂直发射井的星也可以冻结。");
-            FreezeDysonTol = Config.Bind("Freeze", "FreezeDysonTol", 0.05f, "Frozen receivers: relative change of the sphere's response ratio (or, below 1, its generation) that wakes the factory.");
+            FreezeRayReceivers = Config.Bind("Freeze", "FreezeRayReceivers", true, "Factories with ray receivers may freeze (their averaged Dyson energy request is replayed; wake on sphere response / generation change or receiver tech).");
+            FreezeLaunchers = Config.Bind("Freeze", "FreezeLaunchers", true, "Factories with EM-rail ejectors / vertical launching silos may freeze: their measured launches (sails per swarm orbit, rockets) go straight into the swarm / sphere every tick (no bullet / rocket flight); wake when the swarm orbits, the sphere's layers or the ejectors' orbit settings change, or the sphere has nothing left to build. 有电磁弹射器 / 垂直发射井的星也可以冻结。");
+            FreezeDysonTol = Config.Bind("Freeze", "FreezeDysonTol", 100f, "Frozen receivers: relative change of the sphere's response ratio (or, below 1, its generation) that wakes the factory. Default 100 since 1.2.0 (was 0.05): the ratio jumps whenever towers elsewhere fill up, which woke every receiver planet at once for nothing; receivers are re-measured at FreezeMaxTicks instead.");
             FreezeCriticalMinShare = Config.Bind("Freeze", "FreezeCriticalMinShare", 0f, "Frozen: an input item below this share of the planet's input flow does not limit the planet when it runs short (0 = every input counts).");
             FreezeModelEntry = Config.Bind("Freeze", "FreezeDebugModel3", "H", "Debug: model of frozen factories. H (default since 0.9.2: per-item pools, each slot first moves its own measured share, the pool covers a dry / full slot). G (0.9.0 default: per-item pools over the towers a belt can feed / take from, split by stock / room). E (0.8.0 default: per slot, no throttle; banks, clamps, Bank wake), for comparison. F = E plus a slow activity factor driven by persistent bank overflow (FreezeAdapt*; rejected by shadow run 2). G = E with per-item pooling: one averaged flow per item for its output slots and one for its input slots, handed out by free room / stock (candidate). A..D are the throttle models kept for the shadow tool only (shadow validation showed each of them worse than E). Renamed from FreezeModel in 0.8.0 so an old B setting is not carried over.");
             FreezeAdaptStep = Config.Bind("Freeze", "FreezeAdaptStep", 0.02f, "Model F: change of the activity factor a per step.");
@@ -100,6 +100,9 @@ namespace PlanetFreeze
                 + FreezeManager.MaxMineEveryTicks + ". 冻结星的整星采矿每隔这么多帧做一次，一次补齐中间所有轮次。");
             FreezeManager.MineEveryTicks = FreezeMineEveryTicksEntry.Value;
             FreezeMineEveryTicksEntry.SettingChanged += (s, e) => FreezeManager.MineEveryTicks = FreezeMineEveryTicksEntry.Value;
+            SplitShipsEntry = Config.Bind("Performance", "SplitShipTicks", true, "Planets with many interstellar ships in flight (above max(256, all ships / 2 / workers)) have their ships moved by all transport workers in chunks instead of by one worker (same game code; a planet's stations see this tick's arrivals one tick later in their needs). 船多的星，船的移动分给所有线程一起算。");
+            ShipSplit.Enabled = SplitShipsEntry.Value;
+            SplitShipsEntry.SettingChanged += (s, e) => ShipSplit.Enabled = SplitShipsEntry.Value;
             FreezeSlowPathEntry = Config.Bind("Freeze", "FreezeSlowPath", false, "Debug: run the fork's unoptimised per-tick code (identical results, slower; frozen planets' mining is then called every tick, one pass at a time, not batched).");
             FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
             FreezeSlowPathEntry.SettingChanged += (s, e) => FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
@@ -107,8 +110,8 @@ namespace PlanetFreeze
             FreezeStateIgnoreTick = Config.Bind("Freeze", "FreezeStateIgnoreTick", false, "Debug only: restore a state file written at another tick than the loaded save's.");
             FreezeState.StateFile = FreezeStateFileEntry.Value;
             FreezeState.IgnoreTick = FreezeStateIgnoreTick.Value;
-            FreezeUnstableAfter = Config.Bind("Freeze", "FreezeUnstableAfter", 4, "Failed comparisons in a row (across window growth) before a Measuring factory is simulated only 1 tick in N. 0 = every measurement is simulated 1 tick in N from its first window (needs FreezeUnstableN2 > 1).");
-            FreezeUnstableN = Config.Bind("Freeze", "FreezeUnstableN2", 1, "N of slow measuring (a planet that keeps failing simulated 1 tick in N, upstream replay in between) when UpdatePeriod = 1. Default 1 = off since 0.9.1: slow measuring overstated a planet whose inputs swing (lab 2026-11-28: 毕宿六 - 5号星 antimatter 8.4 against 6.8 live). An even value is made odd. With UpdatePeriod > 1 that is used.");
+            FreezeUnstableAfter = Config.Bind("Freeze", "FreezeUnstableAfter", 0, "Failed comparisons in a row (across window growth) before a Measuring factory is simulated only 1 tick in N. 0 = every measurement is simulated 1 tick in N from its first window (needs FreezeUnstableN2 > 1).");
+            FreezeUnstableN = Config.Bind("Freeze", "FreezeUnstableN2", 3, "N of slow measuring (a planet that keeps failing simulated 1 tick in N, upstream replay in between) when UpdatePeriod = 1. Default 3 since 1.2.0 (galaxy totals checked within 1 % on a 112-planet save). It was 1 = off from 0.9.1 to 1.0.2: slow measuring overstated a planet whose inputs swing (lab 2026-11-28: 毕宿六 - 5号星 antimatter 8.4 against 6.8 live). An even value is made odd. With UpdatePeriod > 1 that is used.");
             FreezeLowFlowPerMin = Config.Bind("Freeze", "FreezeLowFlowPerMin", 30000f, "If every item's |station flow| (average of the K windows) is below this many a minute, the factory freezes after K windows even if they disagree.");
             FreezeBalanceRelTol = Config.Bind("Freeze", "FreezeBalanceRelTol", 0.25f, "Steady-state test of the measured windows (per item: taken from the towers + produced - consumed = what piled up inside the factory or vanished): relative tolerance, fraction of max(|tower flow|, produced, consumed) of the item over the windows. The low-flow rule freezes only steady windows.");
             FreezeBalanceAbsPerMin = Config.Bind("Freeze", "FreezeBalanceAbsPerMin", 120f, "Steady-state test: absolute tolerance, items a minute of window length, per window.");
@@ -121,6 +124,7 @@ namespace PlanetFreeze
         public ConfigEntry<int> FreezeWindowTicks, FreezeStableWindows, FreezeAbsTol, FreezeSlackTicks, FreezeMaxTicks, FreezeRegimeTicks, FreezeGrowAfter, FreezeMaxWindowMult;
         public ConfigEntry<float> FreezeLowFlowPerMin, FreezeThrottleWake, FreezeThrottleAvgWake;
         public ConfigEntry<int> FreezeUnstableAfter, FreezeUnstableN;
+        public ConfigEntry<bool> SplitShipsEntry;
         public ConfigEntry<bool> FreezeQuickRefreeze, FreezeRayReceivers, FreezeStateIgnoreTick, FreezeLaunchers;
         public ConfigEntry<float> FreezeDysonTol, FreezeCriticalMinShare;
         public ConfigEntry<string> FreezeStateFileEntry;
@@ -236,6 +240,7 @@ namespace PlanetFreeze
             harmony.PatchAll(typeof(ManagerLogic));
             harmony.PatchAll(typeof(UIcontrol));
             harmony.PatchAll(typeof(Station_Patch));
+            harmony.PatchAll(typeof(ShipSplit)); // PlanetFreeze fork: ships of heavy planets on all transport workers
             harmony.PatchAll(typeof(Dyson_Patch));
             if (Compatibility.ShouldPatchEjector())
             {

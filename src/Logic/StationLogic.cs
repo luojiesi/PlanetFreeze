@@ -80,11 +80,19 @@ namespace PlanetFreeze
                     PlanetFactory planetFactory = GameMain.data.factories[num];
                     bool flag2 = __instance.localLoadedFactory == planetFactory;
                     DeepProfiler.BeginSample(DPEntry.Transport, threadOrdinal, planetFactory.planetId);
-                    planetFactory.transport.GameTick(GameMain.gameTick, flag2, true, threadOrdinal);
+                    try
+                    {
+                        planetFactory.transport.GameTick(GameMain.gameTick, flag2, true, threadOrdinal);
+                    }
+                    finally
+                    {
+                        ShipSplit.MarkDone(num); // PlanetFreeze fork: chunks of this planet's ships may start now
+                    }
                     DeepProfiler.EndSample(threadOrdinal, -2L);
                 }
             }
             while (flag);
+            ShipSplit.RunChunks(threadOrdinal); // PlanetFreeze fork: ships of heavy planets, split across the workers
             return false;
         }
     }

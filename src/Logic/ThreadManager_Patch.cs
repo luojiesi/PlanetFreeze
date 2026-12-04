@@ -78,7 +78,9 @@ namespace PlanetFreeze
                 // 重置BatchTaskContext, 使用全部factories
                 int threadCount = gameLogic.threadController.threadManager.enabledWorkerThreadCount;
                 BatchTaskContext planetTransport = gameLogic.threadController.gameThreadContext.planetTransport;
-                planetTransport.ResetFrame(gameLogic.factoryCount, threadCount);
+                // PlanetFreeze fork: sort ALL factories (was gameLogic.factoryCount = the active ones only, so the
+                // frozen planets, often the ones with the most towers, were taken last in index order)
+                planetTransport.ResetFrame(GameMain.data.factoryCount, threadCount);
                 for (int j = 0; j < GameMain.data.factoryCount; j++)
                 {
                     PlanetFactory planetFactory2 = GameMain.data.factories[j];
@@ -86,12 +88,14 @@ namespace PlanetFreeze
                 }
                 planetTransport.SortValues();
             }
+            ShipSplit.Prepare(gameLogic.threadController.threadManager.enabledWorkerThreadCount); // PlanetFreeze fork
         }
 
         static void AfterTransport()
         {
             // Goal: Execute FactoryManager.StationAfterTransport() after all PlanetTransport.GameTick() is done
             // To Prevent other stations's ship delivery interfare item count diff record
+            ShipSplit.Finish(); // PlanetFreeze fork: chunks no worker took (none expected) run here, before the snapshots
             var gameLogic = GameMain.logic;
             for (int i = 0; i < gameLogic.factoryCount; i++)
             {

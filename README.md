@@ -23,6 +23,19 @@ On that save, at the game's speed cap of 60 steps a second:
 | without the mod | 35 |
 | with Planet Freeze (about 70 % of all entities on frozen planets) | 57 – 59 |
 
+A second, larger save (112 factory planets, 8.7 million buildings, 10 000 stations, 100 000 interstellar vessels),
+2026-12-04, version 1.2.0 with its default settings:
+
+| | logic steps a second |
+|---|---|
+| without the mod | 14 |
+| with Planet Freeze 1.0.2 (mecha on an empty planet) | 36 |
+| with Planet Freeze 1.2.0, mecha on an empty planet | 51 – 58 |
+| with Planet Freeze 1.2.0, mecha on a full planet (plus Render Trim, which cuts the drawing load) | 46 – 52 |
+
+White matrices, critical photons, antimatter, deuterium and hydrogen stayed within 1 % of the unfrozen game
+(25-minute runs from the same start).
+
 Production stays within about 1–2 % of the unfrozen game galaxy-wide (white matrices, antimatter, critical photons,
 deuterium, hydrogen, ores; compared over 15–25 game minutes against a control run, and in "shadow" runs where the
 frozen model runs beside the real simulation on virtual stocks). Known differences: frozen consumers make their
@@ -42,7 +55,7 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
    average flow (per-item pools: a slot that runs dry or full hands its share to the planet's other slots), statistics
    are registered as measured, research is credited, ray receivers (optional) keep requesting their measured power.
 4. **Waking.** A slot running out of room or stock beyond a slack, a change of route / slot / building on the planet,
-   a technology that changes the planet's speed, the player arriving, or simply `FreezeMaxTicks` (10 game minutes)
+   a technology that changes the planet's speed, the player arriving, or simply `FreezeMaxTicks` (30 game minutes)
    wakes the planet; it is simulated for real and measured again (a quick re-freeze after one matching window when the
    rates did not change and the output has not risen since). Tools can also ask for a re-measure
    (`FreezeManager.RequestWake(planetId, note)`, e.g. after clearing a jammed belt on a frozen planet).
@@ -70,9 +83,17 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
 | `Freeze / FreezeWindowTicks` | 3600 | length of a measuring window |
 | `Freeze / FreezeStableWindows` | 3 | windows that must agree before freezing |
 | `Freeze / FreezeTrendTol` | 0.03 | output still rising by more than this through every window: keep measuring (0 = off) |
-| `Freeze / FreezeMaxTicks` | 36000 | a frozen planet is re-measured after this long |
-| `Freeze / FreezeRayReceivers` | false | let planets with ray receivers freeze |
-| `Freeze / FreezeLaunchers` | false | let planets with EM-rail ejectors / vertical launching silos freeze: their measured sails (per swarm orbit) and rockets go straight into the swarm / sphere, no flight simulated |
+| `Freeze / FreezeMaxTicks` | 108000 | a frozen planet is re-measured after this long (30 game minutes) |
+| `Freeze / FreezeRayReceivers` | true | let planets with ray receivers freeze |
+| `Freeze / FreezeLaunchers` | true | let planets with EM-rail ejectors / vertical launching silos freeze: their measured sails (per swarm orbit) and rockets go straight into the swarm / sphere, no flight simulated |
+
+| `Freeze / FreezeDysonTol` | 100 | frozen ray-receiver planets wake when the sphere's response ratio changes by more than this share (100 = never; they re-measure at `FreezeMaxTicks`) |
+| `Freeze / FreezeUnstableAfter`, `FreezeUnstableN2` | 0, 3 | measuring planets are simulated 1 tick in 3 from their first window |
+| `Freeze / FreezeMineEveryTicks` | 10 | frozen planets call PlanetMiner once every this many ticks |
+| `Performance / SplitShipTicks` | true | vessels of planets with many ships in flight are moved by all worker threads |
+
+Settings changed defaults in 1.2.0; a config file written by an older version keeps its old values (delete it to get
+the new ones).
 
 The other `Freeze*` entries are tolerances and debugging switches; their descriptions are in the config file.
 `docs/development-notes.md` records how the model was built and checked.
