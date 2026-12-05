@@ -24,7 +24,7 @@ namespace PlanetFreeze
         // Planet Freeze (整星冻结): based on starfi5h's SampleAndHoldSim 0.7.7 (MIT); own GUID, assembly name and config file.
     // Whole-planet freezing added; the upstream frame-skipping (UpdatePeriod) is still there.
         public const string NAME = "Planet Freeze";
-        public const string VERSION = "1.2.0";
+        public const string VERSION = "1.3.0";
         public static Plugin instance;
         Harmony harmony;
 
@@ -103,6 +103,15 @@ namespace PlanetFreeze
             SplitShipsEntry = Config.Bind("Performance", "SplitShipTicks", true, "Planets with many interstellar ships in flight (above max(256, all ships / 2 / workers)) have their ships moved by all transport workers in chunks instead of by one worker (same game code; a planet's stations see this tick's arrivals one tick later in their needs). 船多的星，船的移动分给所有线程一起算。");
             ShipSplit.Enabled = SplitShipsEntry.Value;
             SplitShipsEntry.SettingChanged += (s, e) => ShipSplit.Enabled = SplitShipsEntry.Value;
+            SphereRecalcEntry = Config.Bind("Performance", "SphereRecalcTicks", 30, "A Dyson sphere's power (sum over all its nodes, shells and sails) is recalculated at most once every this many ticks while it keeps changing (a sphere absorbing sails, a swarm losing expiring sails: every tick in the game). The first change after a quiet spell applies at once. 1 = the game's way. 戴森球发电量最多每这么多帧重算一次。");
+            SphereRecalc.EveryTicks = SphereRecalcEntry.Value;
+            SphereRecalcEntry.SettingChanged += (s, e) => SphereRecalc.EveryTicks = SphereRecalcEntry.Value;
+            BeltStackEntry = Config.Bind("Performance", "BeltStackCheckFirst", true, "Sorters stacking onto a belt look whether the item next to them can take more (same item, stack not full) BEFORE taking the planet's one belt-item lock, instead of after (the game). Same result; on backed-up belts thousands of sorters no longer queue on that lock every tick. 传送带堆叠：先看放不放得下，再去抢全星的锁。");
+            BeltStackCheck.Enabled = BeltStackEntry.Value;
+            BeltStackEntry.SettingChanged += (s, e) => BeltStackCheck.Enabled = BeltStackEntry.Value;
+            BulletTrimEntry = Config.Bind("Performance", "TrimEmptyBulletPools", true, "Every 60 ticks, a star's sail-bullet pool with no bullet in flight is set back to empty (high-water mark 1). The game walks every pool up to its highest slot ever used on every tick, also when all its bullets are gone (a launch planet that was awake once leaves 20 000 - 110 000 empty slots behind). Same bullets, same sails. 太阳帆子弹池：子弹飞完了就把扫描上限缩回起点。");
+            BulletTrim.Enabled = BulletTrimEntry.Value;
+            BulletTrimEntry.SettingChanged += (s, e) => BulletTrim.Enabled = BulletTrimEntry.Value;
             FreezeSlowPathEntry = Config.Bind("Freeze", "FreezeSlowPath", false, "Debug: run the fork's unoptimised per-tick code (identical results, slower; frozen planets' mining is then called every tick, one pass at a time, not batched).");
             FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
             FreezeSlowPathEntry.SettingChanged += (s, e) => FreezeManager.SlowPath = FreezeSlowPathEntry.Value;
@@ -111,7 +120,7 @@ namespace PlanetFreeze
             FreezeState.StateFile = FreezeStateFileEntry.Value;
             FreezeState.IgnoreTick = FreezeStateIgnoreTick.Value;
             FreezeUnstableAfter = Config.Bind("Freeze", "FreezeUnstableAfter", 0, "Failed comparisons in a row (across window growth) before a Measuring factory is simulated only 1 tick in N. 0 = every measurement is simulated 1 tick in N from its first window (needs FreezeUnstableN2 > 1).");
-            FreezeUnstableN = Config.Bind("Freeze", "FreezeUnstableN2", 3, "N of slow measuring (a planet that keeps failing simulated 1 tick in N, upstream replay in between) when UpdatePeriod = 1. Default 3 since 1.2.0 (galaxy totals checked within 1 % on a 112-planet save). It was 1 = off from 0.9.1 to 1.0.2: slow measuring overstated a planet whose inputs swing (lab 2026-11-28: 毕宿六 - 5号星 antimatter 8.4 against 6.8 live). An even value is made odd. With UpdatePeriod > 1 that is used.");
+            FreezeUnstableN = Config.Bind("Freeze", "FreezeUnstableN2", 5, "N of slow measuring (a planet that keeps failing simulated 1 tick in N, upstream replay in between) when UpdatePeriod = 1. Default 5 since 1.3.0 (lab 2026-12-05, 37 white planets: +4.7 % steps a second against 3, galaxy totals within 0.6 %); 3 from 1.2.0 (galaxy totals checked within 1 % on a 112-planet save). It was 1 = off from 0.9.1 to 1.0.2: slow measuring overstated a planet whose inputs swing (lab 2026-11-28: 毕宿六 - 5号星 antimatter 8.4 against 6.8 live). An even value is made odd. With UpdatePeriod > 1 that is used.");
             FreezeLowFlowPerMin = Config.Bind("Freeze", "FreezeLowFlowPerMin", 30000f, "If every item's |station flow| (average of the K windows) is below this many a minute, the factory freezes after K windows even if they disagree.");
             FreezeBalanceRelTol = Config.Bind("Freeze", "FreezeBalanceRelTol", 0.25f, "Steady-state test of the measured windows (per item: taken from the towers + produced - consumed = what piled up inside the factory or vanished): relative tolerance, fraction of max(|tower flow|, produced, consumed) of the item over the windows. The low-flow rule freezes only steady windows.");
             FreezeBalanceAbsPerMin = Config.Bind("Freeze", "FreezeBalanceAbsPerMin", 120f, "Steady-state test: absolute tolerance, items a minute of window length, per window.");
@@ -130,6 +139,9 @@ namespace PlanetFreeze
         public ConfigEntry<string> FreezeStateFileEntry;
         public ConfigEntry<bool> FreezeSlowPathEntry, FreezeCatchUp, FreezeShadowEntry, FreezeDysonLogEntry;
         public ConfigEntry<int> FreezeMineEveryTicksEntry;
+        public ConfigEntry<int> SphereRecalcEntry;
+        public ConfigEntry<bool> BeltStackEntry;
+        public ConfigEntry<bool> BulletTrimEntry;
         public ConfigEntry<string> FreezeModelEntry, FreezeShadowVariants;
         public ConfigEntry<float> FreezeDSigma, FreezeAdaptStep, FreezeAdaptMax, FreezeAdaptWakeLow;
         public ConfigEntry<int> FreezeAdaptTicks;
@@ -240,6 +252,9 @@ namespace PlanetFreeze
             harmony.PatchAll(typeof(ManagerLogic));
             harmony.PatchAll(typeof(UIcontrol));
             harmony.PatchAll(typeof(Station_Patch));
+            harmony.PatchAll(typeof(SphereRecalc)); // 1.3.0: sphere power recalculated at most every SphereRecalcTicks
+            harmony.PatchAll(typeof(BeltStackCheck)); // 1.3.0: belt stacking tested before the planet's cargo lock
+            harmony.PatchAll(typeof(BulletTrim)); // 1.3.0: empty sail-bullet pools set back to empty
             harmony.PatchAll(typeof(ShipSplit)); // PlanetFreeze fork: ships of heavy planets on all transport workers
             harmony.PatchAll(typeof(Dyson_Patch));
             if (Compatibility.ShouldPatchEjector())
@@ -266,6 +281,7 @@ namespace PlanetFreeze
         {
             // At the timing of Start, all plugins should be loaded in Chainloader.PluginInfos
             Compatibility.Init(harmony);
+            Render.RenderModule.Start(Config, Logger); // 1.3.0: Render Trim merged in (drawing only)
         }
 
 #if DEBUG

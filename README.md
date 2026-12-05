@@ -88,9 +88,21 @@ suppliers fly a few percent more vessel trips, and planets that burn coal as sta
 | `Freeze / FreezeLaunchers` | true | let planets with EM-rail ejectors / vertical launching silos freeze: their measured sails (per swarm orbit) and rockets go straight into the swarm / sphere, no flight simulated |
 
 | `Freeze / FreezeDysonTol` | 100 | frozen ray-receiver planets wake when the sphere's response ratio changes by more than this share (100 = never; they re-measure at `FreezeMaxTicks`) |
-| `Freeze / FreezeUnstableAfter`, `FreezeUnstableN2` | 0, 3 | measuring planets are simulated 1 tick in 3 from their first window |
+| `Freeze / FreezeUnstableAfter`, `FreezeUnstableN2` | 0, 5 | measuring planets are simulated 1 tick in 5 from their first window (3 before 1.3.0) |
 | `Freeze / FreezeMineEveryTicks` | 10 | frozen planets call PlanetMiner once every this many ticks |
 | `Performance / SplitShipTicks` | true | vessels of planets with many ships in flight are moved by all worker threads |
+| `Performance / SphereRecalcTicks` | 30 | a Dyson sphere's power is recalculated at most once every this many ticks while it keeps changing (1 = every tick, as the game) |
+| `Performance / BeltStackCheckFirst` | true | sorters stacking onto a belt look whether the neighbouring item can take more before taking the planet's belt-item lock (same result, no queue on jammed belts) |
+| `Performance / TrimEmptyBulletPools` | true | every 60 ticks a star's sail-bullet pool with no bullet in flight is set back to empty, so the game stops walking its empty slots every tick |
+| `Render / Enabled` | true | the drawing part (was the separate mod Render Trim); drawing only, nothing simulated or saved changes |
+| `Render / ShipMode`, `NearDistance` | View, 20000 | interstellar vessels drawn only when they can be seen: flying ones in view at any distance, docked ones within `NearDistance` metres (`All` = the game's way) |
+| `Render / ShipShadows`, `CargoShadows`, `BeltShadows`, `DroneShadows` | false | shadows of vessels, belt items, belts, drones (buildings keep theirs) |
+| `Render / TrimUploads` | true | the local planet's animation data sent to the graphics card only up to its used length |
+| `Render / LazySphereUpload` | true | only the Dyson sphere being drawn updates its node drawing data each tick |
+| `Render / SwarmDrawnOnly` | true | only the swarm being drawn moves its sails on the graphics card; other swarms' sails hold still until drawn |
+
+If the separate mod Render Trim is still installed, the `[Render]` part stays off and the log says so: remove Render
+Trim (its settings were the same and are now in this mod's config file).
 
 Settings changed defaults in 1.2.0; a config file written by an older version keeps its old values (delete it to get
 the new ones).

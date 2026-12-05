@@ -1,3 +1,47 @@
+## Planet Freeze 1.3.0 (2026-12-05)
+- **Render Trim is now part of Planet Freeze** (section `[Render]` of this mod's config; it was the separate mod
+  DSPCraftingSpeed-RenderTrim 1.1.0). Drawing only: logistics vessels drawn only when they can be seen (flying ones in
+  view at any distance, docked ones within `NearDistance`), no shadows for vessels / belt items / belts / drones, the
+  local planet's animation pools uploaded only up to their used length, and (new) only the Dyson sphere being drawn
+  updates its node drawing data each tick. A station with no vessel at work far from the camera is skipped whole when
+  choosing the vessels (2.3 → 1.15 ms a frame). If the separate Render Trim is still installed, Planet Freeze's copy
+  stays off and says so in the log: remove Render Trim. Settings: `Enabled`, `ShipMode` (View / Near / All),
+  `NearDistance`, `ShipShadows`, `CargoShadows`, `BeltShadows`, `DroneShadows`, `TrimUploads`, `LazySphereUpload`.
+- A Dyson sphere's power is recalculated at most once every `SphereRecalcTicks` ticks (new, `[Performance]`, default 30;
+  1 = the game's way). The game sums every node, shell and sail of a sphere on every tick its power may have changed;
+  a sphere still absorbing sails into its shells, or whose swarm loses expiring sails, asks for that every tick (15
+  spheres of 900 nodes / 650 shells: 1.0 ms of main-thread time a tick). The first change after a quiet spell still
+  applies at once; while changes keep coming the sphere's power follows them every half second.
+- Measured together with the lazy sphere upload above (112-planet save, mecha on a full planet, four
+  20-second on / off pairs): 38.4 → 40.6 logic steps a second (+5.5 %); recalculations served 3 249, skipped 92 096.
+- **Empty sail-bullet pools are no longer walked every tick** (`[Performance] TrimEmptyBulletPools`, default on). The
+  game walks every star's sail-bullet pool up to the highest slot ever used, on every tick, whether bullets are in
+  flight or not, and that mark never comes down. A launch planet that was awake once (measuring, or before launch
+  freezing) leaves 20 000 - 110 000 empty slots behind; with the planet frozen (sails go straight into the swarm) they
+  stay empty and are still walked. Every 60 ticks a pool with no bullet in flight is now set back to empty. Same
+  bullets, same sails. Lab 2026-12-05 (37 white-matrix planets, full planet): 15 pools, 959 900 empty slots, 45 CPU-ms a
+  frame on the worker threads → gone from the profile. Worker time only: two labs side by side showed no change in
+  steps or frames a second beyond the noise (the workers did it while otherwise idle).
+- Slow measuring now simulates a measuring planet 1 tick in **5** (`FreezeUnstableN2`, default 5, was 3). Same save
+  and freeze state, two labs side by side, 5 - 30 min after loading: 54.7 → 57.3 steps a second, 27.1 → 29.2 frames;
+  galaxy totals within 0.6 % (宇宙矩阵 −0.6 % / −0.5 %, 临界光子 −0.3 % / +0.0 %). A config file written by an older
+  version keeps its value: set it to 5 by hand.
+- **Sorters stacking onto a backed-up belt no longer queue on one lock** (`[Performance] BeltStackCheckFirst`, default
+  on). A sorter that stacks onto a belt (mostly two-way sorters next to stations) tries every tick to add its items to
+  the item next to it on the belt, and the game takes the planet's single belt-item lock before looking whether that
+  item can take more. On a jammed belt it almost never can, so thousands of sorters on all threads waited on that one
+  lock: 15 800 such tries a tick at 4.8 µs each on one stalled 45 000-sorter planet (75 CPU-ms a tick, sorter phase 9 ms
+  on its ticks). The same test is now made before the lock (same result: the belt's own lock, which the caller holds,
+  already keeps everything that could change that item away). Tries 6.3 → 0.6 µs, sorter phase 1.90 → 0.34 ms a tick.
+- **Only the swarm being drawn moves its sails on the graphics card** (`[Render] SwarmDrawnOnly`, default on). The game
+  runs two compute passes over every sail of every star's swarm on every logic tick, also for stars nobody looks at
+  (43 million sails in the test save: the 4090 at 95 % and the frame waiting for it). Sails of other swarms hold still
+  until that swarm is drawn again; sail lifetime, absorption into the shell, sail count and power are kept by the game
+  on the CPU and do not use these positions. GPU 95 % → 52 %, 223 → 150 W.
+- Production statistics use as many threads as without this mod. The game picks the number of statistics threads from
+  the number of factories it simulates; with most planets frozen that number dropped below 40 and the statistics of all
+  planets ran on 7 threads instead of 20 (0.91 → 0.61 ms a tick).
+
 ## Planet Freeze 1.2.0 (2026-12-04)
 Measured on a 112-planet save (8.7 million buildings, 10 000 stations, 100 000 interstellar vessels): without the mod
 14 logic steps a second; with 1.0.2 about 36 (mecha on an empty planet); with 1.2.0 about 47 with the mecha on a full

@@ -58,6 +58,24 @@ namespace PlanetFreeze
             return false;
         }
 
+        /// <summary>
+        /// 1.3.0: the game picks the number of statistics threads from GameLogic.factoryCount (over 40 factories: 7/8 of
+        /// the workers, else one less than the performance cores). RefreshFactoryArray above makes that count the AWAKE
+        /// factories only, while the statistics still walk every factory: with most planets frozen the statistics of all
+        /// 121 factories ran on 7 threads (0.65 ms a tick instead of 0.25). The count is taken from GameData here, as the
+        /// game would without this mod. Same code otherwise (GameLogic.StatisticsGameTick_Parallel).
+        /// </summary>
+        [HarmonyPrefix, HarmonyPatch(typeof(GameLogic), "StatisticsGameTick_Parallel")]
+        static bool StatisticsGameTick_Parallel_Prefix(GameLogic __instance, int threadOrdinal)
+        {
+            if (DSPGame.IsMenuDemo) return false;
+            GameThreadController tc = __instance.threadController;
+            int num = GameMain.data.factoryCount > 40 ? tc.economicWorkerThreadCount : tc.expressWorkerThreadCount;
+            if (threadOrdinal < num)
+                __instance.statistics.GameTickStats_Parallel(__instance.timei, threadOrdinal, num);
+            return false;
+        }
+
         [HarmonyPostfix]
         [HarmonyPatch(typeof(GameLogic), nameof(GameLogic.UniverseGameTick))]
         [HarmonyPatch(typeof(GameLogic), nameof(GameLogic.PlayerGameTick))]

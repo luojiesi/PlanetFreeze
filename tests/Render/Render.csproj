@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Offline tests of the render part of Planet Freeze (was Render Trim) (no game running). Build the plugin first, then:
+      dotnet build PlanetFreeze\tests\Render\Render.csproj -c Release
+      PlanetFreeze\tests\Render\bin\Release\PlanetFreeze.RenderTests.exe          (all tests)
+      PlanetFreeze\tests\Render\bin\Release\PlanetFreeze.RenderTests.exe fp       (only print the fingerprint)
+    Runs against the REAL game Assembly-CSharp (read only). Game types are reached by reflection, so nothing
+    game-specific is compiled in here.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>PlanetFreeze.RenderTests</AssemblyName>
+    <RootNamespace>PlanetFreeze.RenderTests</RootNamespace>
+    <TargetFramework>net472</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="BepInEx" HintPath="$(BepInExDir)\core\BepInEx.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(BepInExDir)\core\0Harmony.dll" Private="false" />
+  </ItemGroup>
+</Project>
