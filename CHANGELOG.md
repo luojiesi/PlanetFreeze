@@ -1,3 +1,10 @@
+## Make FPS Great Again 1.3.1 (2026-12-05)
+- **Renamed from Planet Freeze**（整星冻结 → 让帧数再次伟大）. On Thunderstore this is the new package
+  `DSPCraftingSpeed-Make_FPS_Great_Again`; the old `DSPCraftingSpeed-PlanetFreeze` is deprecated. Nothing else changed:
+  same code as 1.3.0, same plugin GUID `com.github.jiesiluo.planetfreeze`, same `PlanetFreeze.dll`, config file and
+  `BepInEx/config/PlanetFreeze/` state files, so settings and frozen states carry over. If both packages are installed,
+  BepInEx loads only one of them (same GUID); remove the old one.
+
 ## Planet Freeze 1.3.0 (2026-12-05)
 - **Render Trim is now part of Planet Freeze** (section `[Render]` of this mod's config; it was the separate mod
   DSPCraftingSpeed-RenderTrim 1.1.0). Drawing only: logistics vessels drawn only when they can be seen (flying ones in

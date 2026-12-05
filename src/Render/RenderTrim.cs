@@ -30,7 +30,7 @@ namespace PlanetFreeze.Render
             Options.Bind(config);
             if (BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey(OldGuid))
             {
-                log.LogWarning("Render: the separate Render Trim plugin is installed; Planet Freeze's own copy stays off. Remove Render Trim (it is part of Planet Freeze now).");
+                log.LogWarning("Render: the separate Render Trim plugin is installed; Make FPS Great Again's own copy stays off. Remove Render Trim (it is part of Make FPS Great Again now).");
                 return;
             }
             Core.Install(new Harmony(PlanetFreeze.Plugin.GUID + ".render"), log);
@@ -50,7 +50,7 @@ namespace PlanetFreeze.Render
         public static void Bind(ConfigFile config)
         {
             Enabled = config.Bind("Render", "Enabled", true,
-                "Render part of Planet Freeze (was the mod Render Trim). Off = everything drawn exactly as the game does. Presentation only: nothing here changes the " +
+                "Render part of Make FPS Great Again (was the mod Render Trim). Off = everything drawn exactly as the game does. Presentation only: nothing here changes the " +
                 "simulation or the save. Every option can be switched while the game runs.");
             Mode = config.Bind("Render", "ShipMode", ShipMode.View,
                 "View (1.1.0): ships in flight (sailing or warping, whose bright trails are seen from far away) are drawn at any " +

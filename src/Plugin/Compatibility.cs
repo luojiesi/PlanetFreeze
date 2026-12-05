@@ -60,13 +60,13 @@ namespace PlanetFreeze
             if (!string.IsNullOrEmpty(errorMessage))
             {
                 errorMessage = "The following compatible patches didn't success:\n模拟帧对以下mod的兼容性补丁失效:\n" + errorMessage;
-                UIMessageBox.Show("PlanetFreeze Report 整星冻结兼容提示", errorMessage, "确定".Translate(), "Don't show",
+                UIMessageBox.Show("Make FPS Great Again 兼容提示", errorMessage, "确定".Translate(), "Don't show",
                     3, null, () => Plugin.instance.WarnIncompat.Value = false);
             }
             if (!string.IsNullOrEmpty(warnMessage))
             {
                 Log.Warn(warnMessage);
-                UIMessageBox.Show("PlanetFreeze Report 整星冻结兼容提示", warnMessage, "确定".Translate(), "Don't show", 
+                UIMessageBox.Show("Make FPS Great Again 兼容提示", warnMessage, "确定".Translate(), "Don't show", 
                     3, null, () => Plugin.instance.WarnIncompat.Value = false);
             }
         }
@@ -78,7 +78,7 @@ namespace PlanetFreeze
             public static void Init(Harmony _)
             {
                 if (!BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(GUID, out var _)) return;
-                warnMessage += "PlanetFreeze is not compatible with Weaver: stats may be incorrect\nPlanetFreeze 对 Weaver 尚未兼容，可能会统计数据异常";
+                warnMessage += "Make FPS Great Again is not compatible with Weaver: stats may be incorrect\nMake FPS Great Again 对 Weaver 尚未兼容，可能会统计数据异常";
             }
         }
 

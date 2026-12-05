@@ -1,4 +1,9 @@
-# Planet Freeze（整星冻结）
+# Make FPS Great Again（让帧数再次伟大）
+
+**Formerly Planet Freeze（整星冻结）** — renamed in 1.3.1 because it now does much more than freezing planets
+(belts, Dyson spheres, statistics, drawing). Same mod, same plugin GUID, same `PlanetFreeze.dll` and config file:
+your settings carry over. On Thunderstore it is a new package; remove the old `PlanetFreeze` package when you install
+this one.
 
 A performance mod for very large Dyson Sphere Program saves. A remote planet whose logistics stations take in and
 give out steady amounts is **measured, then not simulated at all**: its stations get the measured average flow every
@@ -8,7 +13,7 @@ build there, you land on it…) it wakes up, is simulated normally again and mea
 > Based on **[SampleAndHoldSim](https://github.com/starfi5h/DSP_Mod/tree/master/SampleAndHoldSim) by starfi5h**
 > (MIT, Copyright (c) 2021 starfi5h — see `LICENSE`; its README is kept as `README-upstream.md`). Planet Freeze
 > started as a fork of SampleAndHoldSim 0.7.7 and keeps its frame skipping (`UpdatePeriod`), but has its own name,
-> plugin GUID (`com.github.jiesiluo.planetfreeze`), assembly (`PlanetFreeze.dll`) and config file. Do not install it
+> plugin GUID (`com.github.jiesiluo.planetfreeze`), assembly (`PlanetFreeze.dll`) and config file (all still named after Planet Freeze, this mod's old name). Do not install it
 > together with SampleAndHoldSim — both change the same game code; BepInEx refuses to load Planet Freeze next to it.
 
 **Status: experimental.** Developed and validated on one late-game save (seed 18684627: 63 factory planets, ~2.7
@@ -21,7 +26,7 @@ On that save, at the game's speed cap of 60 steps a second:
 | | logic steps a second |
 |---|---|
 | without the mod | 35 |
-| with Planet Freeze (about 70 % of all entities on frozen planets) | 57 – 59 |
+| with the mod (about 70 % of all entities on frozen planets) | 57 – 59 |
 
 A second, larger save (112 factory planets, 8.7 million buildings, 10 000 stations, 100 000 interstellar vessels),
 2026-12-04, version 1.2.0 with its default settings:
@@ -123,4 +128,4 @@ against the real game assembly, alone and with the PlanetMiner fork).
 
 ## Licence
 
-MIT — see `LICENSE` (starfi5h's notice for SampleAndHoldSim, plus the notice for the Planet Freeze changes).
+MIT — see `LICENSE` (starfi5h's notice for SampleAndHoldSim, plus the notice for the Planet Freeze / Make FPS Great Again changes).

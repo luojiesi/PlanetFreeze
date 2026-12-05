@@ -1,0 +1,37 @@
+[config]
+schemaVersion = "0.0.1"
+
+[package]
+namespace = "DSPCraftingSpeed"
+name = "PlanetFreeze"
+versionNumber = "1.3.1"
+description = "MOVED: now called Make FPS Great Again (DSPCraftingSpeed-Make_FPS_Great_Again). 已改名为 让帧数再次伟大，请装新包。Same mod, settings carry over."
+websiteUrl = "https://github.com/luojiesi/MakeFPSGreatAgain"
+containsNsfwContent = false
+
+[package.dependencies]
+xiaoye97-BepInEx = "5.4.17"
+
+[build]
+icon = "../../icon.png"
+readme = "./README.md"
+outdir = "./build"
+
+[[build.copy]]
+source = "../../build/PlanetFreeze/bin/Release/PlanetFreeze.dll"
+target = "plugins/PlanetFreeze.dll"
+
+[[build.copy]]
+source = "../../CHANGELOG.md"
+target = "CHANGELOG.md"
+
+[[build.copy]]
+source = "../../LICENSE"
+target = "LICENSE"
+
+[publish]
+repository = "https://thunderstore.io"
+communities = ["dyson-sphere-program"]
+
+[publish.categories]
+dyson-sphere-program = ["optimization"]

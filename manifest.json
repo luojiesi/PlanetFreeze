@@ -1,7 +1,7 @@
 {
-    "name": "PlanetFreeze",
-    "description": "整星冻结: steady remote planets are measured, then not simulated; their stations get the averaged flow until something changes. Based on starfi5h's SampleAndHoldSim. Experimental.",
-    "version_number": "1.3.0",
-    "website_url": "https://github.com/luojiesi/PlanetFreeze",
+    "name": "Make_FPS_Great_Again",
+    "description": "让帧数再次伟大 (formerly Planet Freeze 整星冻结): massive performance boost for huge late-game saves. Steady remote planets are measured, then not simulated. Based on starfi5h's SampleAndHoldSim. Experimental.",
+    "version_number": "1.3.1",
+    "website_url": "https://github.com/luojiesi/MakeFPSGreatAgain",
     "dependencies": ["xiaoye97-BepInEx-5.4.17"]
 }
